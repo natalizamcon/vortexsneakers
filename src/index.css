@@ -21,6 +21,9 @@ body { margin: 0; background: #f8fafc; color: #1e293b; font-family: "Montserrat"
 .vx-noscroll { scrollbar-width: none; }
 .vx-spin { animation: vxspin 0.9s linear infinite; }
 @keyframes vxspin { to { transform: rotate(360deg); } }
+/* El carrito "late" cuando le llega un par */
+.vx-latido { animation: vxlatido .5s ease; }
+@keyframes vxlatido { 0% { transform: scale(1); } 35% { transform: scale(1.35); } 70% { transform: scale(.92); } 100% { transform: scale(1); } }
 
 /* Evita que el iPhone haga zoom al tocar un campo */
 @media (max-width: 639px) {

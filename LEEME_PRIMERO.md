@@ -124,7 +124,7 @@ Abre el enlace de Netlify e inicia sesión con el correo y la contraseña del pa
 ## Tienda en línea (abierta al público)
 
 - Quien abre la página **sin iniciar sesión ve el catálogo**: solo pares disponibles, con fotos, talla, cm, color, estado, descripción y precio. Nunca ve costos, fardos, lotes ni finanzas.
-- Para **comprar**, el cliente crea su cuenta desde la misma tienda (nombre, celular, ciudad, correo y contraseña). No hace falta configurar nada en Supabase.
+- Para **comprar**, el cliente crea su cuenta desde la misma tienda solo con **nombre, correo y contraseña**. El celular es opcional: lo puede agregar después en “Mi cuenta”. No hace falta configurar nada en Supabase.
 - El cliente elige cómo recibirlo: **recoger en paquetería** (Cochabamba), **recoger en nuestra tienda** (Cochabamba) o **envío a otro departamento** por encomienda.
 - El pedido **aparta los pares** por las horas configuradas y llega a **Reservas** marcado como “Tienda”, con botón de WhatsApp.
 - El personal entra con su correo desde el botón **Ingresar** (o “¿Eres parte del equipo?” al pie de la tienda).
@@ -222,3 +222,12 @@ Cuando apruebas el pago de un pedido con recojo en tienda, la venta queda como *
 - Al comprar hay **3 pasos numerados**: 1. Tus pares · 2. ¿Cómo lo recibes? · 3. ¿Quién lo recoge?. El total y el botón **Comprar** quedan siempre abajo, y si falta algo se dice qué falta. La tienda recuerda la última forma de entrega que eligió el cliente.
 - En **Mis pedidos**, si falta pagar se ve un aviso y los pasos **1. Paga con QR** y **2. Sube tu comprobante**. El botón **Mis pedidos** ahora está siempre arriba (también en el celular).
 - En el menú del sistema y en Configuración se ve la **versión de la app**: así sabes si el celular ya tiene la última.
+
+## Carrito más claro y registro fácil (versión 03/12)
+
+Primero pega en Supabase el archivo `supabase/17_actualizacion_registro_facil.sql` (SQL Editor → New query → pegar todo → Run). Debe decir ✅.
+
+- **En el celular entran 2 pares por fila.** Antes la fila de tallas empujaba la página y se veía un par y medio.
+- **Botón del carrito con palabras.** Cada tarjeta tiene **Lo compro** y debajo **Añadir al carrito**. Al tocarlo, la foto del tenis **vuela hasta la bolsa de arriba**, la bolsa “late” y aparece el aviso “Listo, está en tu carrito”. El botón cambia a **✓ En tu carrito** (si lo tocas otra vez, se quita).
+- **Registro en 3 datos:** nombre, correo y contraseña. Sin celular ni ciudad. La pestaña **Soy nuevo** sale primero.
+- El cliente puede agregar su **celular (opcional)** en **Mi cuenta**. Los clientes que no lo pongan no tendrán botón de WhatsApp en el sistema: los ves por su correo.

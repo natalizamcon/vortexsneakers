@@ -2860,6 +2860,99 @@ grant execute on function public.cliente_pedir(uuid[], text, jsonb, text) to aut
 grant execute on function public.aprobar_comprobante(uuid, numeric, text, date, text) to authenticated;
 grant execute on function public.cliente_mis_pedidos() to authenticated;
 
+
+-- =====================================================================
+--  REGISTRO FÁCIL EN LA TIENDA
+--  Para crear su cuenta, el cliente solo escribe nombre, correo y contraseña.
+--  El celular es opcional: lo puede agregar después en "Mi cuenta".
+-- =====================================================================
+
+-- Varios clientes pueden no tener celular: el número solo debe ser único cuando existe
+drop index if exists public.clientes_telefono_uq;
+create unique index if not exists clientes_telefono_unico on public.clientes(telefono) where telefono <> '';
+
+create or replace function public.registrar_cuenta_cliente(
+  p_email text, p_password text, p_nombre text, p_telefono text, p_zona text, p_direccion text)
+returns void language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_tel text := regexp_replace(coalesce(p_telefono, ''), '[^0-9+]', '', 'g');
+  v_nombre text := trim(coalesce(p_nombre, ''));
+  v_new uuid := gen_random_uuid();
+  c record;
+  v_existe boolean := false;
+begin
+  if v_nombre = '' or length(v_nombre) > 80 then raise exception 'Escribe tu nombre.'; end if;
+  if v_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' or length(v_email) > 120 then raise exception 'Escribe un correo válido.'; end if;
+  if length(coalesce(p_password, '')) < 6 then raise exception 'La contraseña debe tener al menos 6 caracteres.'; end if;
+  -- El celular es opcional; si lo escriben, debe ser válido
+  if v_tel <> '' and (length(regexp_replace(v_tel, '[^0-9]', '', 'g')) < 7 or length(v_tel) > 16) then
+    raise exception 'Revisa el número de celular (o déjalo vacío).';
+  end if;
+  if exists (select 1 from auth.users where lower(email) = v_email) then
+    raise exception 'Ya existe una cuenta con ese correo. Toca "Ya tengo cuenta" para ingresar.';
+  end if;
+  -- Freno simple contra registros masivos
+  if (select count(*) from public.clientes where usuario_id is not null and creado_en > now() - interval '1 hour') >= 40 then
+    raise exception 'Hay muchos registros en este momento. Inténtalo en unos minutos.';
+  end if;
+
+  if v_tel <> '' then
+    select * into c from public.clientes where telefono = v_tel for update;
+    v_existe := found;
+    if v_existe and c.usuario_id is not null then
+      raise exception 'Ese celular ya tiene una cuenta. Ingresa con tu correo.';
+    end if;
+  end if;
+
+  insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+                          raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+                          confirmation_token, recovery_token, email_change_token_new, email_change)
+  values ('00000000-0000-0000-0000-000000000000', v_new, 'authenticated', 'authenticated', v_email,
+          extensions.crypt(p_password, extensions.gen_salt('bf')), now(),
+          '{"provider":"email","providers":["email"],"tipo":"cliente"}'::jsonb, jsonb_build_object('nombre', v_nombre),
+          now(), now(), '', '', '', '');
+  insert into auth.identities (id, user_id, provider_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
+  values (gen_random_uuid(), v_new, v_new::text,
+          jsonb_build_object('sub', v_new::text, 'email', v_email, 'email_verified', true, 'phone_verified', false),
+          'email', now(), now(), now());
+
+  if v_existe then
+    -- El cliente ya compró antes (lo registró el personal): se vincula sin mostrarle su historial anterior
+    update public.clientes
+       set usuario_id = v_new, email = v_email,
+           zona = case when zona = '' then left(trim(coalesce(p_zona, '')), 60) else zona end,
+           direccion = case when direccion = '' then left(trim(coalesce(p_direccion, '')), 200) else direccion end
+     where id = c.id;
+  else
+    insert into public.clientes(nombre, telefono, zona, direccion, obs, usuario_id, email, creado_por)
+    values (v_nombre, v_tel, left(trim(coalesce(p_zona, '')), 60), left(trim(coalesce(p_direccion, '')), 200),
+            'Se registró en la tienda en línea', v_new, v_email, null);
+  end if;
+  perform public._audit(null, 'Cliente creó su cuenta', v_nombre, v_email);
+end $$;
+
+-- El cliente agrega o cambia su celular desde "Mi cuenta" (opcional)
+create or replace function public.cliente_cambiar_celular(p_telefono text)
+returns text language plpgsql security definer set search_path = public as $$
+declare
+  v_c uuid := public._mi_cliente();
+  v_tel text := regexp_replace(coalesce(p_telefono, ''), '[^0-9+]', '', 'g');
+begin
+  if v_c is null then raise exception 'Inicia sesión con tu cuenta de cliente.'; end if;
+  if v_tel <> '' and (length(regexp_replace(v_tel, '[^0-9]', '', 'g')) < 7 or length(v_tel) > 16) then
+    raise exception 'Revisa el número de celular.';
+  end if;
+  if v_tel <> '' and exists (select 1 from public.clientes where telefono = v_tel and id <> v_c) then
+    raise exception 'Ese celular ya está registrado. Escríbenos por WhatsApp y lo arreglamos.';
+  end if;
+  update public.clientes set telefono = v_tel where id = v_c;
+  return v_tel;
+end $$;
+
+grant execute on function public.registrar_cuenta_cliente(text, text, text, text, text, text) to anon, authenticated;
+grant execute on function public.cliente_cambiar_celular(text) to authenticated;
+
 -- Avisar a Supabase que hay funciones nuevas
 notify pgrst, 'reload schema';
 

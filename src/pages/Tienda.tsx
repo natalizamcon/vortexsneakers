@@ -1,6 +1,6 @@
 // Tienda en línea de VORTEX SNEAKERS: catálogo público, cuenta de cliente y pedidos.
 // Aquí NUNCA se leen tablas internas: todo llega de funciones que solo devuelven datos de compra.
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   ShoppingBag, Search, X, ZoomIn, Check, Plus, Trash2, Store, Truck, Package, Clock, LogOut, User,
   CheckCircle2, AlertTriangle, ChevronRight, MapPin, Ruler, RefreshCw, QrCode, Download, Eye, ArrowLeft, Upload, Camera, FileText, Play,
@@ -126,11 +126,36 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
   }, [cat, q, talla, medida, categoria, orden]);
 
   const enBolsa = (id) => bolsa.includes(id);
-  const alternar = (p) => {
-    if (enBolsa(p.id)) { setBolsa(bolsa.filter((x) => x !== p.id)); return; }
+  // El par "vuela" hasta el carrito de arriba, para que se vea dónde quedó
+  const carritoRef = useRef(null);
+  const [latido, setLatido] = useState(0);
+  const volarAlCarrito = (desde) => {
+    const destino = carritoRef.current;
+    const lento = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!desde || !destino || lento || !desde.animate) { setLatido((n) => n + 1); return; }
+    const a = desde.getBoundingClientRect(), b = destino.getBoundingClientRect();
+    const lado = Math.min(a.width, a.height, 140);
+    const clon = desde.cloneNode(true) as HTMLElement;
+    Object.assign(clon.style, { position: "fixed", left: `${a.left + (a.width - lado) / 2}px`, top: `${a.top + (a.height - lado) / 2}px`, width: `${lado}px`, height: `${lado}px`,
+      margin: "0", zIndex: "60", pointerEvents: "none", borderRadius: "16px", overflow: "hidden", objectFit: "cover", boxShadow: "0 10px 25px rgba(16,20,44,.25)" });
+    document.body.appendChild(clon);
+    const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2);
+    const anim = clon.animate([
+      { transform: "translate(0,0) scale(1)", opacity: 1 },
+      { transform: `translate(${dx * 0.5}px, ${dy * 0.5 - 40}px) scale(.55)`, opacity: 1, offset: 0.55 },
+      { transform: `translate(${dx}px, ${dy}px) scale(.12)`, opacity: 0.3 },
+    ], { duration: 750, easing: "cubic-bezier(.5,0,.3,1)" });
+    anim.onfinish = () => { clon.remove(); setLatido((n) => n + 1); };
+  };
+  const alternar = (p, origen = null) => {
+    if (enBolsa(p.id)) { setBolsa(bolsa.filter((x) => x !== p.id)); toast("Lo quitamos de tu carrito."); return; }
     if (bolsa.length >= 5) { toast("Puedes pedir hasta 5 pares a la vez.", "err"); return; }
     setBolsa([...bolsa, p.id]);
+    volarAlCarrito(origen);
+    toast("Listo, está en tu carrito (arriba, en la bolsa).");
   };
+  // Foto de la tarjeta desde donde sale volando el par
+  const fotoDe = (e) => { const art = e.currentTarget.closest("article"); return art?.querySelector("img") || art?.querySelector(".vx-photo") || e.currentTarget; };
   const comprarYa = (p) => { setDetalle(null); setDirecto(p.id); };
   const hayBarra = bolsa.length > 0 && !bolsaAbierta && !directo;
   const irAlInicio = () => {
@@ -159,9 +184,9 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
             {cuenta && (
               <button onClick={() => { setVista(vista === "pedidos" ? "catalogo" : "pedidos"); window.scrollTo(0, 0); }} aria-label="Mis pedidos" className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-sm font-medium ${vista === "pedidos" ? "bg-purple-50 text-purple-700" : "text-slate-600 hover:bg-slate-100"}`}><Package size={19} /><span className="hidden sm:inline">Mis pedidos</span></button>
             )}
-            <button onClick={() => setBolsaAbierta(true)} className="relative inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold text-slate-800 hover:bg-slate-100" aria-label={`Mi carrito, ${bolsa.length} pares`}>
-              <ShoppingBag size={19} /><span className="hidden sm:inline">Mi carrito</span>
-              {bolsa.length > 0 && <span className="absolute top-0.5 left-6 sm:static min-w-5 h-5 px-1 rounded-full bg-purple-700 text-white text-xs leading-5 text-center">{bolsa.length}</span>}
+            <button ref={carritoRef} onClick={() => setBolsaAbierta(true)} className={`relative inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold hover:bg-slate-100 ${bolsa.length ? "text-purple-700" : "text-slate-800"}`} aria-label={`Mi carrito, ${bolsa.length} pares`}>
+              <span key={latido} className={latido ? "vx-latido inline-flex" : "inline-flex"}><ShoppingBag size={21} /></span><span className="hidden sm:inline">Mi carrito</span>
+              {bolsa.length > 0 && <span key={"n" + latido} className={`absolute top-0 left-6 sm:static min-w-5 h-5 px-1 rounded-full bg-purple-700 text-white text-xs leading-5 text-center ${latido ? "vx-latido" : ""}`}>{bolsa.length}</span>}
             </button>
             {cuenta ? (
               <button onClick={() => setCuentaAbierta(true)} className="w-9 h-9 rounded-full vx-grad text-white grid place-items-center text-xs font-bold" aria-label="Mi cuenta">
@@ -197,7 +222,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
             </div>
           </section>
 
-          <main className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-5 pb-8">
+          <main className="w-full min-w-0 max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-5 pb-8">
             {/* Buscar y filtrar */}
             <div>
               <div className="relative">
@@ -206,7 +231,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
                 {q && <button className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700" onClick={() => setQ("")} aria-label="Borrar búsqueda"><X size={16} /></button>}
               </div>
             </div>
-            <div className="mt-2 space-y-2.5">
+            <div className="mt-2 space-y-2.5 min-w-0">
               {tallas.length > 0 && (
                 <div>
                   <div className="text-xs font-semibold text-slate-600 mb-1">Talla</div>
@@ -269,10 +294,11 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
                         {p.cm ? <span className="rounded-md bg-cyan-50 px-1.5 py-0.5 text-[11px] font-semibold text-cyan-800">{fcm(p.cm)}</span> : null}
                       </div>
                     </button>
-                    <div className="p-2 sm:p-3 pt-1.5 flex gap-1.5">
-                      <button onClick={() => comprarYa(p)} className="flex-1 min-w-0 h-9 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-xs sm:text-sm font-semibold">Lo compro</button>
-                      <button onClick={() => alternar(p)} className={`h-9 px-2.5 rounded-lg border text-xs sm:text-sm font-semibold flex items-center justify-center gap-1 shrink-0 ${enBolsa(p.id) ? "border-cyan-500 bg-cyan-50 text-cyan-800" : "border-slate-300 text-slate-700"}`} aria-label={enBolsa(p.id) ? "Quitar de mi carrito" : "Añadir a mi carrito"} title={enBolsa(p.id) ? "En tu carrito" : "Añadir a mi carrito"}>
-                        {enBolsa(p.id) ? <Check size={15} /> : <Plus size={15} />}<ShoppingBag size={15} />
+                    <div className="p-2 sm:p-3 pt-2 space-y-1.5">
+                      <button onClick={() => comprarYa(p)} className="w-full h-10 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-sm font-semibold">Lo compro</button>
+                      <button onClick={(e) => alternar(p, enBolsa(p.id) ? null : fotoDe(e))} aria-pressed={enBolsa(p.id)}
+                        className={`w-full h-9 rounded-lg border text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors ${enBolsa(p.id) ? "border-cyan-500 bg-cyan-50 text-cyan-800" : "border-slate-300 text-slate-700 hover:bg-slate-50"}`}>
+                        {enBolsa(p.id) ? <><Check size={15} /> En tu carrito</> : <><ShoppingBag size={15} /> Añadir al carrito</>}
                       </button>
                     </div>
                   </article>
@@ -417,7 +443,7 @@ function Bolsa({ directo = false, pares, cfg, cuenta, onQuitar, onClose, onNeces
       {!pares.length ? (
         <div className="py-8 text-center text-sm text-slate-500">
           <ShoppingBag size={32} className="mx-auto text-slate-300 mb-2" />
-          Tu carrito está vacío. Toca el botón <b>+ carrito</b> en los pares que te gusten, o <b>Lo compro</b> para comprar uno directo.
+          Tu carrito está vacío. Toca <b>Añadir al carrito</b> en los pares que te gusten, o <b>Lo compro</b> para comprar uno directo.
         </div>
       ) : (
         <>
@@ -504,7 +530,7 @@ function Bolsa({ directo = false, pares, cfg, cuenta, onQuitar, onClose, onNeces
 
 function Acceso({ modo: modoInicial, motivo, onClose }) {
   const [modo, setModo] = useState(modoInicial || "entrar");
-  const [f, setF] = useState({ nombre: "", telefono: "", zona: "Cercado", direccion: "", email: "", password: "" });
+  const [f, setF] = useState({ nombre: "", email: "", password: "" });
   const [err, setErr] = useState("");
   const [busy, run] = useBusy();
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -516,43 +542,34 @@ function Acceso({ modo: modoInicial, motivo, onClose }) {
   const crear = () => run(async () => {
     setErr("");
     const { error } = await supabase.rpc("registrar_cuenta_cliente", {
-      p_email: f.email.trim(), p_password: f.password, p_nombre: f.nombre.trim(), p_telefono: f.telefono, p_zona: f.zona, p_direccion: f.direccion,
+      // Solo nombre, correo y contraseña: el celular se puede agregar después en "Mi cuenta"
+      p_email: f.email.trim(), p_password: f.password, p_nombre: f.nombre.trim(), p_telefono: "", p_zona: "", p_direccion: "",
     });
     if (error) { setErr(mensajeError(error)); return; }
     const r = await supabase.auth.signInWithPassword({ email: f.email.trim(), password: f.password });
     if (r.error) setErr(mensajeError(r.error));
   });
   const okEntrar = f.email.trim() && f.password;
-  const okCrear = okEntrar && f.nombre.trim() && f.telefono.replace(/\D/g, "").length >= 7 && f.password.length >= 6;
+  const okCrear = okEntrar && f.nombre.trim() && f.password.length >= 6;
+  const crearModo = modo === "crear";
   return (
-    <Modal title={modo === "entrar" ? "Ingresar" : "Crear mi cuenta"} onClose={onClose} footer={<>
-      <Btn variant="ghost" onClick={onClose}>Cerrar</Btn>
-      {modo === "entrar"
-        ? <Btn disabled={busy || !okEntrar} onClick={entrar}>{busy ? <Spinner /> : null} Ingresar</Btn>
-        : <Btn disabled={busy || !okCrear} onClick={crear}>{busy ? <Spinner /> : null} Crear cuenta</Btn>}
-    </>}>
-      <form onSubmit={(e) => { e.preventDefault(); modo === "entrar" ? okEntrar && entrar() : okCrear && crear(); }} className="space-y-4">
+    <Modal title={crearModo ? "Crear mi cuenta" : "Ingresar"} onClose={onClose} footer={
+      crearModo
+        ? <Btn className="w-full h-11 text-base" disabled={busy || !okCrear} onClick={crear}>{busy ? <Spinner /> : null} Crear mi cuenta</Btn>
+        : <Btn className="w-full h-11 text-base" disabled={busy || !okEntrar} onClick={entrar}>{busy ? <Spinner /> : null} Ingresar</Btn>
+    }>
+      <form onSubmit={(e) => { e.preventDefault(); crearModo ? okCrear && crear() : okEntrar && entrar(); }} className="space-y-4">
         <div className="grid grid-cols-2 gap-1 bg-slate-100 rounded-lg p-1" role="tablist">
-          {[["entrar", "Ya tengo cuenta"], ["crear", "Soy nuevo"]].map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={modo === k} onClick={() => { setModo(k); setErr(""); }} className={`text-sm py-1.5 rounded-md ${modo === k ? "bg-white shadow-sm font-semibold text-slate-900" : "text-slate-500"}`}>{l}</button>)}
+          {[["crear", "Soy nuevo"], ["entrar", "Ya tengo cuenta"]].map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={modo === k} onClick={() => { setModo(k); setErr(""); }} className={`text-sm py-2 rounded-md ${modo === k ? "bg-white shadow-sm font-semibold text-slate-900" : "text-slate-500"}`}>{l}</button>)}
         </div>
         {motivo && <p className="text-sm text-slate-600">{motivo}</p>}
-        {modo === "crear" && (
-          <>
-            <Field label="Nombre completo"><Input value={f.nombre} autoComplete="name" onChange={set("nombre")} /></Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Celular (WhatsApp)"><Input type="tel" inputMode="tel" autoComplete="tel" placeholder="7xxxxxxx" value={f.telefono} onChange={set("telefono")} /></Field>
-              <Field label="Ciudad o zona">
-                <input className={inputCls} list="vx-zonas" value={f.zona} onChange={set("zona")} />
-                <datalist id="vx-zonas">{ZONAS.map((z) => <option key={z} value={z} />)}</datalist>
-              </Field>
-            </div>
-            
-          </>
-        )}
-        <Field label="Correo"><Input type="email" inputMode="email" autoComplete={modo === "entrar" ? "username" : "email"} value={f.email} onChange={set("email")} /></Field>
-        <Field label={modo === "crear" ? "Crea una contraseña (mínimo 6 caracteres)" : "Contraseña"}>
-          <PasswordInput value={f.password} onChange={set("password")} autoComplete={modo === "crear" ? "new-password" : "current-password"} />
+        {crearModo && <p className="text-sm text-slate-600">Solo 3 datos y listo. No te enviamos códigos.</p>}
+        {crearModo && <Field label="Tu nombre"><Input value={f.nombre} autoComplete="name" placeholder="Ej.: Ana Rojas" onChange={set("nombre")} /></Field>}
+        <Field label="Correo"><Input type="email" inputMode="email" autoComplete={crearModo ? "email" : "username"} placeholder="tucorreo@gmail.com" value={f.email} onChange={set("email")} /></Field>
+        <Field label={crearModo ? "Crea una contraseña (mínimo 6 letras o números)" : "Contraseña"}>
+          <PasswordInput value={f.password} onChange={set("password")} autoComplete={crearModo ? "new-password" : "current-password"} />
         </Field>
+        {crearModo && f.password.length > 0 && f.password.length < 6 && <p className="text-xs text-amber-700">Te faltan {6 - f.password.length} para llegar a 6.</p>}
         {err && <p className="text-sm text-rose-600 flex gap-2"><AlertTriangle size={16} className="shrink-0 mt-0.5" />{err}</p>}
         <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
       </form>
@@ -561,14 +578,20 @@ function Acceso({ modo: modoInicial, motivo, onClose }) {
 }
 
 function MiCuenta({ cuenta, onClose, onSalir, onGuardado, onPedidos }) {
-  const [f, setF] = useState({ nombre: cuenta.nombre, zona: cuenta.zona, direccion: cuenta.direccion });
+  const [f, setF] = useState({ nombre: cuenta.nombre, zona: cuenta.zona, direccion: cuenta.direccion, telefono: cuenta.telefono || "" });
   const [busy, run] = useBusy();
   const [err, setErr] = useState("");
   const guardarDatos = () => run(async () => {
     setErr("");
     const { error } = await supabase.rpc("cliente_actualizar", { p_nombre: f.nombre, p_zona: f.zona, p_direccion: f.direccion });
     if (error) { setErr(mensajeError(error)); return; }
-    onGuardado({ ...cuenta, ...f });
+    let telefono = cuenta.telefono || "";
+    if (f.telefono.trim() !== telefono) {
+      const r = await supabase.rpc("cliente_cambiar_celular", { p_telefono: f.telefono });
+      if (r.error) { setErr(mensajeError(r.error)); return; }
+      telefono = r.data || "";
+    }
+    onGuardado({ ...cuenta, ...f, telefono });
     onClose();
   });
   return (
@@ -578,16 +601,13 @@ function MiCuenta({ cuenta, onClose, onSalir, onGuardado, onPedidos }) {
     </>}>
       <button onClick={onPedidos} className="w-full flex items-center justify-between rounded-xl border border-slate-200 px-3 py-3 text-sm font-semibold hover:bg-slate-50">Mis pedidos <ChevronRight size={16} className="text-slate-400" /></button>
       <Field label="Nombre completo"><Input value={f.nombre} onChange={(e) => setF({ ...f, nombre: e.target.value })} /></Field>
-      <div className="grid grid-cols-2 gap-3 text-sm">
-        <div><div className="text-xs text-slate-500">Celular</div><div className="font-medium">{cuenta.telefono}</div></div>
-        <div className="min-w-0"><div className="text-xs text-slate-500">Correo</div><div className="font-medium truncate">{cuenta.email}</div></div>
-      </div>
+      <div className="text-sm min-w-0"><div className="text-xs text-slate-500">Correo</div><div className="font-medium truncate">{cuenta.email}</div></div>
+      <Field label="Celular (WhatsApp) · opcional" hint="Así te avisamos por WhatsApp cuando tu pedido esté listo."><Input type="tel" inputMode="tel" autoComplete="tel" placeholder="7xxxxxxx" value={f.telefono} onChange={(e) => setF({ ...f, telefono: e.target.value })} /></Field>
       <Field label="Ciudad o zona">
         <input className={inputCls} list="vx-zonas-cuenta" value={f.zona} onChange={(e) => setF({ ...f, zona: e.target.value })} />
         <datalist id="vx-zonas-cuenta">{ZONAS.map((z) => <option key={z} value={z} />)}</datalist>
       </Field>
       <Field label="Dirección"><Input value={f.direccion} onChange={(e) => setF({ ...f, direccion: e.target.value })} /></Field>
-      <p className="text-xs text-slate-500">Para cambiar tu celular, escríbenos por WhatsApp.</p>
       {err && <p className="text-sm text-rose-600">{err}</p>}
     </Modal>
   );
@@ -786,7 +806,7 @@ function MisPedidos({ onVolver, toast, recargarCatalogo, cfg, destacar = "" }) {
   });
   const subido = async () => { await cargar(); recargarCatalogo(); };
   return (
-    <main className="max-w-3xl mx-auto px-3 sm:px-6 py-6 pb-8">
+    <main className="w-full min-w-0 max-w-3xl mx-auto px-3 sm:px-6 py-6 pb-8">
       <div className="flex items-center justify-between mb-4">
         <h1 className="vx-d text-2xl font-bold text-slate-900">Mis pedidos</h1>
         <Btn variant="outline" size="sm" onClick={onVolver}>Ver catálogo</Btn>

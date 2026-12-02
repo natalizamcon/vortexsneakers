@@ -23,6 +23,7 @@ Dueños: dos socios (administradores). Roles: admin, vendedor, inventario. Clien
   - El script completo está en `supabase/01_base_de_datos.sql` (instalación nueva). Cada actualización nueva se agrega también al final de ese archivo (antes de “Avisar a Supabase…”), y se crea un archivo `supabase/NN_actualizacion_*.sql` acumulado que reemplaza al anterior.
 - Las acciones importantes son funciones `security definer` que validan el rol con `public._exigir(array[...])` y registran en auditoría con `public._audit(...)`.
 - Cambios de estado de productos solo dentro de funciones con `set_config('vortex.interno','si', true)`.
+- Registro de clientes: solo nombre, correo y contraseña (celular opcional, único solo si existe; se agrega en "Mi cuenta" con `cliente_cambiar_celular`).
 - Los clientes de la tienda **no** tienen fila en `perfiles` y **no** pueden leer tablas internas; usan solo funciones públicas (`catalogo_publico`, `cliente_*`, `tienda_config`).
 - Storage: carpeta pública `productos` (fotos, videos, QR en `qr/`), carpeta privada `comprobantes`. Los archivos no se pueden borrar con SQL: la app los borra (o se anotan en `archivos_por_borrar`).
 
