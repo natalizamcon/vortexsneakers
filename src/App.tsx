@@ -12,6 +12,7 @@ import { Cargando, SinConfigurar, SinAcceso } from "./pages/Login";
 import { Tienda } from "./pages/Tienda";
 import { QrManagerModal, QrAssignModal, QrViewModal } from "./pages/Qr";
 import { RevisarPagoModal } from "./pages/Pagos";
+import { VERSION } from "./version";
 import { Dashboard } from "./pages/Dashboard";
 import { Inventory, ProductDrawer, ProductModal, DeleteProductsModal, SocialImageModal } from "./pages/Inventory";
 import { ReserveModal, SellModal, PayModal, VoidModal, Reservations, Sales, Orders, OrderDetail, EditSaleModal } from "./pages/Sales";
@@ -285,6 +286,7 @@ function Sistema({ perfil }) {
         <button onClick={() => { setNavOpen(false); setVistaCliente(true); window.scrollTo(0, 0); }} className="w-full flex items-center gap-2 text-sm font-medium text-purple-700 hover:bg-purple-50 rounded-md px-2 py-1.5"><Eye size={15} /> Ver como cliente</button>
         {can.inv && <button onClick={() => { setNavOpen(false); setModal({ type: "qrManager" }); }} className="w-full flex items-center gap-2 text-sm text-slate-600 hover:bg-slate-50 rounded-md px-2 py-1.5"><QrCode size={15} /> QR de pago</button>}
         <button onClick={() => { setNavOpen(false); setModal({ type: "myPassword" }); }} className="w-full flex items-center gap-2 text-sm text-slate-600 hover:bg-slate-50 rounded-md px-2 py-1.5"><KeyRound size={15} /> Cambiar mi contraseña</button>
+        <div className="px-2 pt-1 text-[11px] text-slate-400">Versión {VERSION}</div>
         <button onClick={() => supabase.auth.signOut()} className="w-full flex items-center gap-2 text-sm text-slate-600 hover:bg-slate-50 rounded-md px-2 py-1.5"><LogOut size={15} /> Cerrar sesión</button>
       </div>
     </nav>

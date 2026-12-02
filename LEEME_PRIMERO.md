@@ -125,7 +125,7 @@ Abre el enlace de Netlify e inicia sesión con el correo y la contraseña del pa
 
 - Quien abre la página **sin iniciar sesión ve el catálogo**: solo pares disponibles, con fotos, talla, cm, color, estado, descripción y precio. Nunca ve costos, fardos, lotes ni finanzas.
 - Para **comprar**, el cliente crea su cuenta desde la misma tienda (nombre, celular, ciudad, correo y contraseña). No hace falta configurar nada en Supabase.
-- El cliente elige cómo recibirlo: **paquetería en Cochabamba** o **envío a provincias u otro país** (siempre por paquetería).
+- El cliente elige cómo recibirlo: **recoger en paquetería** (Cochabamba), **recoger en nuestra tienda** (Cochabamba) o **envío a otro departamento** por encomienda.
 - El pedido **aparta los pares** por las horas configuradas y llega a **Reservas** marcado como “Tienda”, con botón de WhatsApp.
 - El personal entra con su correo desde el botón **Ingresar** (o “¿Eres parte del equipo?” al pie de la tienda).
 - Las cuentas de clientes **no tienen acceso** a ningún módulo interno: la base de datos se lo impide.
@@ -165,7 +165,7 @@ Abre el enlace de Netlify e inicia sesión con el correo y la contraseña del pa
 
 - Cada par tiene dos botones: **Lo compro** (compra solo ese par, directo) y **Añadir al carrito** (para juntar varios y comprarlos juntos).
 - Al comprar se muestra el WhatsApp de contacto por si el cliente tiene dudas.
-- Envíos: **paquetería en Cochabamba** o **encomienda a otro departamento de Bolivia** (no al extranjero).
+- Entregas: **paquetería en Cochabamba**, **recojo en nuestra tienda** o **encomienda a otro departamento de Bolivia** (no al extranjero).
 
 ## Botón atrás y fotos
 
@@ -195,6 +195,30 @@ Abre el enlace de Netlify e inicia sesión con el correo y la contraseña del pa
 
 ## Paqueterías con mapa
 
-- En **Configuración → Tienda en línea → Paqueterías en Cochabamba** está **MARKET B (Av. Heroínas)**. Puedes agregar otras, cambiar nombre y dirección, y marcar cuáles salen “En la tienda”.
-- Ubicación: pega el enlace de Google Maps (Compartir → Copiar enlace) o, si estás en la paquetería, toca **Usar mi ubicación actual**.
+- En **Configuración → Tienda en línea → 1. Recoger en paquetería** está **MARKET B (Av. Heroínas entre Ayacucho y Junín)**. Toca **Editar** para cambiar nombre, dirección y mapa; **Agregar paquetería** para sumar otras; y el interruptor **Mostrar en la tienda** para ocultarlas.
+- Ubicación: pega el enlace de Google Maps (Compartir → Copiar enlace) o, si estás en la paquetería, toca **Estoy en la paquetería: usar mi ubicación**.
 - Al comprar con “Recoger en paquetería”, el cliente ve el nombre, la dirección, el **mapa** y el botón **Abrir en Maps**. Si hay varias, elige una. En “Mis pedidos” ve “Dónde recoger”.
+
+## Tres formas de recibir el pedido (versión 02/12)
+
+Primero pega en Supabase el archivo `supabase/16_actualizacion_recojo_tienda.sql` (SQL Editor → New query → pegar todo → Run). Debe decir ✅.
+
+1. **Recoger en paquetería**: MARKET B y las que agregues (nombre, dirección en palabras y ubicación en Google Maps).
+2. **Recoger en nuestra tienda** (tu domicilio): sin costo de envío. Para activarla:
+   - Ve a **Configuración → Tienda en línea → 2. Recoger en nuestra tienda**.
+   - Llena: el **nombre** que ve el cliente, la **zona** (esta sí la ve todo el mundo, ej.: “Zona Sarco”), la **dirección exacta**, las **indicaciones** (horario, avisar antes por WhatsApp) y la ubicación en Maps (o toca **Estoy en la tienda: usar mi ubicación**).
+   - Prende el interruptor (**Visible**) y toca **Guardar**.
+   - **Por seguridad**, la dirección exacta y el mapa solo los ve el cliente **después de subir su comprobante** de pago, en “Mis pedidos”. Antes de pagar solo ve la zona.
+   - Para recoger en la tienda el carnet (CI) es opcional.
+3. **Envío a otro departamento**: igual que antes (los lugares están en **Destinos de encomienda**).
+
+Cuando apruebas el pago de un pedido con recojo en tienda, la venta queda como **Recojo** (no aparece en la agenda de envíos). Cuando el cliente lo recoja, márcalo como **Entregado**.
+
+## Tienda renovada (versión 02/12)
+
+- Arriba se explica en 3 pasos cómo comprar: **Elige tu par → Paga con QR → Recíbelo**.
+- Las **tallas** son botones que se tocan (se deslizan en el celular). Debajo: medida en cm, para quién y orden. Si filtras, ves cuántos pares hay y un botón **Limpiar**.
+- Cada tarjeta muestra primero el **precio**, luego el modelo y etiquetas de **talla** y **cm**.
+- Al comprar hay **3 pasos numerados**: 1. Tus pares · 2. ¿Cómo lo recibes? · 3. ¿Quién lo recoge?. El total y el botón **Comprar** quedan siempre abajo, y si falta algo se dice qué falta. La tienda recuerda la última forma de entrega que eligió el cliente.
+- En **Mis pedidos**, si falta pagar se ve un aviso y los pasos **1. Paga con QR** y **2. Sube tu comprobante**. El botón **Mis pedidos** ahora está siempre arriba (también en el celular).
+- En el menú del sistema y en Configuración se ve la **versión de la app**: así sabes si el celular ya tiene la última.

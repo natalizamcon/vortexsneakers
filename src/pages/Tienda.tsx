@@ -15,14 +15,17 @@ import { Carrusel } from "../components/carrusel";
 import { MapaPaqueteria, PAQUETERIA_INICIAL } from "../components/mapa";
 
 const BOLSA_KEY = "vx-bolsa";
+const ENTREGA_KEY = "vx-entrega";
 const leer = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 
-// Solo dos formas de entrega, siempre por paquetería
+// Tres formas de recibir el pedido (la tienda solo si está activa en Configuración)
 const ENTREGAS = [
-  { k: "cochabamba", titulo: "Recoger en paquetería", desc: "En Cochabamba.", icon: Package },
-  { k: "envio", titulo: "Envío a otro departamento", desc: "Por encomienda a tu ciudad.", icon: Truck },
+  { k: "cochabamba", titulo: "Recoger en paquetería", desc: "En Cochabamba. Eliges la paquetería.", icon: Package },
+  { k: "tienda", titulo: "Recoger en nuestra tienda", desc: "En Cochabamba. Sin costo de envío.", icon: Store },
+  { k: "envio", titulo: "Envío a otro departamento", desc: "Por encomienda. Pagas el envío al recoger.", icon: Truck },
 ];
+const entregasDe = (cfg) => ENTREGAS.filter((e) => e.k !== "tienda" || cfg.tienda);
 const ZONAS = ["Cercado", "Sacaba", "Quillacollo", "Tiquipaya", "Colcapirhua", "Vinto", "Sipe Sipe", ...DEPARTAMENTOS];
 
 /** Convierte un par del catálogo público al formato que usan las fotos de la app */
@@ -38,7 +41,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
   const llaveBolsa = vistaPrevia ? BOLSA_KEY + "-vista" : BOLSA_KEY;
   const [cat, setCat] = useState(null);
   const [error, setError] = useState("");
-  const [cfg, setCfg] = useState({ destinos: DEPARTAMENTOS, vigencia_horas: 48, whatsapp: "62035357", paqueteria: "", paqueterias: [PAQUETERIA_INICIAL] });
+  const [cfg, setCfg] = useState({ destinos: DEPARTAMENTOS, vigencia_horas: 48, whatsapp: "62035357", paqueteria: "", paqueterias: [PAQUETERIA_INICIAL], tienda: null });
   const [vista, setVista] = useState("catalogo");
   const [q, setQ] = useState("");
   const [talla, setTalla] = useState("");
@@ -84,7 +87,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
 
   useEffect(() => {
     cargar();
-    supabase.rpc("tienda_config").then(({ data }) => { if (data) setCfg({ destinos: data.destinos?.length ? data.destinos : DEPARTAMENTOS, vigencia_horas: data.vigencia_horas || 48, whatsapp: data.whatsapp || "62035357", paqueteria: data.paqueteria || "", paqueterias: Array.isArray(data.paqueterias) ? data.paqueterias : [PAQUETERIA_INICIAL] }); });
+    supabase.rpc("tienda_config").then(({ data }) => { if (data) setCfg({ destinos: data.destinos?.length ? data.destinos : DEPARTAMENTOS, vigencia_horas: data.vigencia_horas || 48, whatsapp: data.whatsapp || "62035357", paqueteria: data.paqueteria || "", paqueterias: Array.isArray(data.paqueterias) ? data.paqueterias : [PAQUETERIA_INICIAL], tienda: data.tienda || null }); });
     const t = setInterval(cargar, 60000);
     const vis = () => { if (document.visibilityState === "visible") cargar(); };
     document.addEventListener("visibilitychange", vis);
@@ -129,7 +132,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
     setBolsa([...bolsa, p.id]);
   };
   const comprarYa = (p) => { setDetalle(null); setDirecto(p.id); };
-  const hayBarra = (bolsa.length > 0 && !bolsaAbierta && !directo) || (!!cuenta && vista === "catalogo" && bolsa.length === 0);
+  const hayBarra = bolsa.length > 0 && !bolsaAbierta && !directo;
   const irAlInicio = () => {
     setDetalle(null); setVisor(null); setBolsaAbierta(false); setDirecto(null);
     setVista("catalogo"); setQ(""); setTalla(""); setMedida(""); setCategoria("Todas");
@@ -154,7 +157,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
           <button onClick={irAlInicio} aria-label="Ir al inicio"><Logo /></button>
           <nav className="ml-auto flex items-center gap-1 sm:gap-2">
             {cuenta && (
-              <button onClick={() => setVista(vista === "pedidos" ? "catalogo" : "pedidos")} className={`hidden sm:inline-flex px-3 py-2 rounded-lg text-sm font-medium ${vista === "pedidos" ? "bg-purple-50 text-purple-700" : "text-slate-600 hover:bg-slate-100"}`}>Mis pedidos</button>
+              <button onClick={() => { setVista(vista === "pedidos" ? "catalogo" : "pedidos"); window.scrollTo(0, 0); }} aria-label="Mis pedidos" className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-sm font-medium ${vista === "pedidos" ? "bg-purple-50 text-purple-700" : "text-slate-600 hover:bg-slate-100"}`}><Package size={19} /><span className="hidden sm:inline">Mis pedidos</span></button>
             )}
             <button onClick={() => setBolsaAbierta(true)} className="relative inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold text-slate-800 hover:bg-slate-100" aria-label={`Mi carrito, ${bolsa.length} pares`}>
               <ShoppingBag size={19} /><span className="hidden sm:inline">Mi carrito</span>
@@ -177,36 +180,65 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
         <>
           <section className="bg-slate-900 text-white relative overflow-hidden">
             <div className="absolute -right-10 -bottom-16 w-72 h-72 opacity-25 pointer-events-none"><Isotipo className="w-full h-full" /></div>
-            <div className="relative max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-10">
-              <p className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-cyan-300 mb-2"><MapPin size={14} /> Cochabamba, Bolivia</p>
+            <div className="relative max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-9">
+              <p className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-cyan-300 mb-1.5"><MapPin size={14} /> Cochabamba, Bolivia</p>
               <h1 className="vx-d text-2xl sm:text-5xl font-extrabold leading-tight max-w-2xl">Cada par es único.</h1>
-              <p className="mt-2 sm:mt-3 text-sm sm:text-base text-slate-300 max-w-xl">Tenis en excelente estado. Envíos a todo Bolivia.</p>
-              <p className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs sm:text-sm text-white"><Ruler size={14} className="text-cyan-300 shrink-0" /><span>Las tallas varían según la marca: guíate por los <b>cm</b>.</span></p>
-              {cat && <p className="mt-4 text-sm text-cyan-300 font-semibold">{cat.length} pares disponibles ahora</p>}
+              <p className="mt-1.5 sm:mt-3 text-sm sm:text-base text-slate-300 max-w-xl">Tenis usados en excelente estado.{cat ? <> <b className="text-white">{cat.length} pares</b> disponibles ahora.</> : ""}</p>
+              {/* Cómo comprar: 3 pasos */}
+              <ol className="mt-4 grid grid-cols-3 gap-2 max-w-2xl" aria-label="Cómo comprar">
+                {[[ShoppingBag, "Elige tu par", "Guíate por los cm"], [QrCode, "Paga con QR", "Y sube tu comprobante"], [Package, "Recíbelo", entregasDe(cfg).length === 3 ? "Paquetería, tienda o envío" : "Paquetería o envío"]].map(([I, t, s]: any, i) => (
+                  <li key={t} className="rounded-xl bg-white/10 px-2.5 py-2 sm:px-3 sm:py-2.5">
+                    <div className="flex items-center gap-1.5 text-cyan-300"><span className="text-[11px] font-bold">{i + 1}</span><I size={15} /></div>
+                    <div className="text-xs sm:text-sm font-semibold text-white mt-0.5 leading-tight">{t}</div>
+                    <div className="text-[11px] sm:text-xs text-slate-300 leading-tight mt-0.5">{s}</div>
+                  </li>
+                ))}
+              </ol>
             </div>
           </section>
 
-          <main className="max-w-6xl mx-auto px-3 sm:px-6 py-5 pb-8">
-            <div className="flex flex-col sm:flex-row gap-2 mb-3">
-              <div className="relative flex-1">
-                <Search size={16} className="absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
-                <input className={inputCls + " pl-9"} placeholder="Busca marca, modelo o cm" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar en el catálogo" />
-              </div>
-              <div className="grid grid-cols-2 gap-2 sm:w-80">
-                <Select value={categoria} onChange={(e) => setCategoria(e.target.value)} options={categorias.map((c) => ({ value: c, label: c === "Todas" ? "Para todos" : c }))} aria-label="Categoría" />
-                <Select value={orden} onChange={(e) => setOrden(e.target.value)} options={[{ value: "recientes", label: "Más nuevos" }, { value: "menor", label: "Precio: menor" }, { value: "mayor", label: "Precio: mayor" }]} aria-label="Ordenar" />
+          <main className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-5 pb-8">
+            {/* Buscar y filtrar */}
+            <div>
+              <div className="relative">
+                <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                <input type="search" className={inputCls + " pl-10 h-11 text-base sm:text-sm"} placeholder="Busca marca, modelo o cm (ej.: Nike 27)" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar en el catálogo" />
+                {q && <button className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700" onClick={() => setQ("")} aria-label="Borrar búsqueda"><X size={16} /></button>}
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2 mb-4 sm:max-w-md">
-              <label className="block">
-                <span className="text-xs font-medium text-slate-600">Talla</span>
-                <Select value={talla} onChange={(e) => setTalla(e.target.value)} options={[{ value: "", label: "Todas" }, ...tallas.map((t) => ({ value: String(t), label: `Talla ${String(t).replace(".", ",")}` }))]} aria-label="Filtrar por talla" />
-              </label>
-              <label className="block">
-                <span className="text-xs font-medium text-slate-600">Medida (cm)</span>
-                <Select value={medida} onChange={(e) => setMedida(e.target.value)} options={[{ value: "", label: "Todas" }, ...medidas.map((m) => ({ value: String(m), label: `${String(m).replace(".", ",")} cm` }))]} aria-label="Filtrar por centímetros" />
-              </label>
+            <div className="mt-2 space-y-2.5">
+              {tallas.length > 0 && (
+                <div>
+                  <div className="text-xs font-semibold text-slate-600 mb-1">Talla</div>
+                  <div className="flex gap-1.5 overflow-x-auto vx-noscroll -mx-3 px-3 sm:mx-0 sm:px-0 sm:flex-wrap" role="radiogroup" aria-label="Filtrar por talla">
+                    {["", ...tallas.map(String)].map((t) => (
+                      <button key={t || "todas"} type="button" role="radio" aria-checked={talla === t} onClick={() => setTalla(t)}
+                        className={`shrink-0 min-w-11 h-9 px-3 rounded-full border text-sm font-medium transition-colors ${talla === t ? "bg-slate-900 border-slate-900 text-white" : "bg-white border-slate-300 text-slate-700 hover:border-slate-400"}`}>
+                        {t ? t.replace(".", ",") : "Todas"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="grid grid-cols-3 gap-2 sm:max-w-xl">
+                <label className="block min-w-0"><span className="text-xs font-semibold text-slate-600">Medida</span>
+                  <Select value={medida} onChange={(e) => setMedida(e.target.value)} options={[{ value: "", label: "Todas" }, ...medidas.map((m) => ({ value: String(m), label: `${String(m).replace(".", ",")} cm` }))]} aria-label="Filtrar por centímetros" />
+                </label>
+                <label className="block min-w-0"><span className="text-xs font-semibold text-slate-600">Para</span>
+                  <Select value={categoria} onChange={(e) => setCategoria(e.target.value)} options={categorias.map((c) => ({ value: c, label: c === "Todas" ? "Todos" : c }))} aria-label="Categoría" />
+                </label>
+                <label className="block min-w-0"><span className="text-xs font-semibold text-slate-600">Ordenar</span>
+                  <Select value={orden} onChange={(e) => setOrden(e.target.value)} options={[{ value: "recientes", label: "Más nuevos" }, { value: "menor", label: "Menor precio" }, { value: "mayor", label: "Mayor precio" }]} aria-label="Ordenar" />
+                </label>
+              </div>
+              {cat && (
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                  <span className="flex items-center gap-1"><Ruler size={13} className="text-cyan-600" /> Las tallas varían según la marca: guíate por los <b className="text-slate-700">cm</b>.</span>
+                  {(q || talla || medida || categoria !== "Todas") && <span className="shrink-0"><b className="text-slate-800">{lista.length}</b> de {cat.length} · <button className="font-semibold text-purple-700 underline" onClick={() => { setQ(""); setTalla(""); setMedida(""); setCategoria("Todas"); }}>Limpiar</button></span>}
+                </div>
+              )}
             </div>
+            <div className="h-4" />
 
             {error ? (
               <div className="rounded-xl border border-rose-200 bg-white p-6 text-center">
@@ -230,9 +262,12 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
                       {enBolsa(p.id) && <span className="absolute top-2 left-2 pointer-events-none flex items-center gap-1 text-xs font-semibold bg-purple-700 text-white rounded-md px-2 py-0.5"><Check size={12} /> En tu carrito</span>}
                     </div>
                     <button className="text-left px-2.5 sm:px-3 pt-2 flex-1 min-w-0" onClick={() => setDetalle(p.id)}>
-                      <div className="text-sm font-semibold text-slate-900 truncate">{p.marca} {p.modelo}</div>
-                      <div className="text-xs text-slate-500 truncate">T. {String(p.talla).replace(".", ",")}{p.cm ? ` · ${fcm(p.cm)}` : ""} · {p.color}</div>
-                      <div className="vx-d vx-num text-base sm:text-lg font-bold text-slate-900">{bs0(p.precio)}</div>
+                      <div className="vx-d vx-num text-base sm:text-lg font-bold text-slate-900 leading-tight">{bs0(p.precio)}</div>
+                      <div className="text-sm font-medium text-slate-800 truncate">{p.marca} {p.modelo}</div>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">Talla {String(p.talla).replace(".", ",")}</span>
+                        {p.cm ? <span className="rounded-md bg-cyan-50 px-1.5 py-0.5 text-[11px] font-semibold text-cyan-800">{fcm(p.cm)}</span> : null}
+                      </div>
                     </button>
                     <div className="p-2 sm:p-3 pt-1.5 flex gap-1.5">
                       <button onClick={() => comprarYa(p)} className="flex-1 min-w-0 h-9 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-xs sm:text-sm font-semibold">Lo compro</button>
@@ -263,13 +298,8 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
           </button>
         </div>
       )}
-      {cuenta && vista === "catalogo" && bolsa.length === 0 && (
-        <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 p-3 vx-safe-b">
-          <Btn variant="outline" className="w-full" onClick={() => setVista("pedidos")}>Mis pedidos</Btn>
-        </div>
-      )}
 
-      {pDetalle && <DetallePar p={pDetalle} enBolsa={enBolsa(pDetalle.id)} onAlternar={() => alternar(pDetalle)} onComprar={() => comprarYa(pDetalle)} onFotos={(i) => setVisor({ ...pDetalle, start: i })} onClose={() => setDetalle(null)} />}
+      {pDetalle && <DetallePar p={pDetalle} entregas={entregasDe(cfg)} enBolsa={enBolsa(pDetalle.id)} onAlternar={() => alternar(pDetalle)} onComprar={() => comprarYa(pDetalle)} onFotos={(i) => setVisor({ ...pDetalle, start: i })} onClose={() => setDetalle(null)} />}
       {visor && <PhotoViewer urls={visor.photos.map((f) => f.url)} start={visor.start || 0} title={`${visor.marca} ${visor.modelo}`} onClose={() => setVisor(null)} />}
       {(bolsaAbierta || directo) && (
         <Bolsa
@@ -296,7 +326,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
   );
 }
 
-function DetallePar({ p, enBolsa, onAlternar, onComprar, onFotos, onClose }) {
+function DetallePar({ p, entregas, enBolsa, onAlternar, onComprar, onFotos, onClose }) {
   const [i, setI] = useState(0);
   const [video, setVideo] = useState(null);
   return (
@@ -332,9 +362,9 @@ function DetallePar({ p, enBolsa, onAlternar, onComprar, onFotos, onClose }) {
           </dl>
           {p.descripcion && <p className="text-sm text-slate-600 leading-relaxed">{p.descripcion}</p>}
           <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600 space-y-1.5">
-            <div className="flex gap-2"><Package size={14} className="shrink-0 text-slate-400" /> Recógelo en una paquetería de Cochabamba</div>
-            <div className="flex gap-2"><Truck size={14} className="shrink-0 text-slate-400" /> Envío a todos los departamentos de Bolivia</div>
-            <div className="flex gap-2"><QrCode size={14} className="shrink-0 text-slate-400" /> Pagas con QR y subes tu comprobante</div>
+            <div className="text-xs font-semibold text-slate-800">Cómo lo recibes</div>
+            {entregas.map(({ k, titulo, icon: I }) => <div key={k} className="flex gap-2"><I size={14} className="shrink-0 text-purple-700" /> {titulo}</div>)}
+            <div className="flex gap-2 pt-1.5 border-t border-slate-200"><QrCode size={14} className="shrink-0 text-purple-700" /> Pagas con QR y subes tu comprobante. Se lo lleva quien pague primero.</div>
           </div>
         </div>
       </div>
@@ -343,83 +373,128 @@ function DetallePar({ p, enBolsa, onAlternar, onComprar, onFotos, onClose }) {
 }
 
 function Bolsa({ directo = false, pares, cfg, cuenta, onQuitar, onClose, onNecesitaCuenta, onEnviado, onError }) {
-  const [modo, setModo] = useState("cochabamba");
-  const [destino, setDestino] = useState("");
+  // Se recuerda la última forma de entrega elegida (más rápido la próxima vez)
+  const previa = leer(ENTREGA_KEY, {});
+  const entregas = entregasDe(cfg);
+  const [modoElegido, setModo] = useState(previa.modo || "cochabamba");
+  const modo = entregas.some((e) => e.k === modoElegido) ? modoElegido : "cochabamba";
+  const [destino, setDestino] = useState(previa.destino || "");
   const [otroDestino, setOtroDestino] = useState("");
   const [recibe, setRecibe] = useState(cuenta?.nombre || "");
   const [ci, setCi] = useState("");
   const paqs = cfg.paqueterias || [];
-  const [paqId, setPaqId] = useState(paqs[0]?.id || "");
+  const [paqId, setPaqId] = useState(previa.paqId || paqs[0]?.id || "");
   const paqElegida = paqs.find((x) => x.id === paqId) || paqs[0] || null;
   const [nota, setNota] = useState("");
+  const [verNota, setVerNota] = useState(false);
   const [busy, run] = useBusy();
   const total = pares.reduce((a, p) => a + p.precio, 0);
   const destinoFinal = destino === "__otro" ? otroDestino.trim() : destino;
-  const falta = !pares.length ? "Agrega al menos un par." : modo === "envio" && !destinoFinal ? "Elige o escribe a dónde se envía." : cuenta && !recibe.trim() ? "Escribe el nombre de quien recoge." : cuenta && ci.trim().length < 4 ? "Escribe el carnet (CI) de quien recoge." : "";
+  const pideCi = modo !== "tienda";
+  const falta = !pares.length ? "Agrega al menos un par." : modo === "envio" && !destinoFinal ? "Elige a dónde lo enviamos (paso 2)." : cuenta && !recibe.trim() ? "Escribe el nombre de quien recoge (paso 3)." : cuenta && pideCi && ci.trim().length < 4 ? "Escribe el carnet (CI) de quien recoge (paso 3)." : "";
+  useEffect(() => { guardar(ENTREGA_KEY, { modo, paqId, destino: destino === "__otro" ? "" : destino }); }, [modo, paqId, destino]);
   const enviar = () => run(async () => {
     if (!cuenta) { onNecesitaCuenta(); return; }
     const { data, error } = await supabase.rpc("cliente_pedir", {
       p_productos: pares.map((p) => p.id), p_tipo: "Compra",
-      p_envio: { modo, destino: modo === "envio" ? destinoFinal : "Cochabamba", recibe, ci, paqueteria: modo === "cochabamba" ? paqElegida?.id || "" : "" },
+      p_envio: { modo, destino: modo === "envio" ? destinoFinal : "Cochabamba", recibe, ci: pideCi ? ci : "", paqueteria: modo === "cochabamba" ? paqElegida?.id || "" : "" },
       p_nota: nota,
     });
     if (error) { onError(mensajeError(error)); return; }
     onEnviado(data);
   });
   return (
-    <Modal wide title={directo ? "Comprar este par" : "Mi carrito"} onClose={onClose} footer={<>
-      <Btn variant="ghost" onClick={onClose}>{directo ? "Cancelar" : "Seguir viendo"}</Btn>
-      <Btn disabled={busy || !!falta} onClick={enviar}>{busy ? <Spinner /> : <ShoppingBag size={15} />} {cuenta ? "Comprar" : "Continuar"}</Btn>
-    </>}>
+    <Modal wide title={directo ? "Comprar este par" : `Mi carrito${pares.length ? ` (${pares.length})` : ""}`} onClose={onClose} footer={pares.length ? (
+      <div className="w-full space-y-2">
+        {falta && <p className="text-xs text-amber-700 flex items-center gap-1"><AlertTriangle size={13} className="shrink-0" /> {falta}</p>}
+        <div className="flex items-center gap-2">
+          <div className="flex-1 min-w-0"><div className="text-[11px] text-slate-500 leading-none">Total</div><div className="vx-d vx-num text-xl font-extrabold text-slate-900 leading-tight">{bs0(total)}</div></div>
+          <Btn variant="ghost" className="hidden sm:inline-flex" onClick={onClose}>{directo ? "Cancelar" : "Seguir viendo"}</Btn>
+          <Btn className="h-11 px-5 text-base" disabled={busy || !!falta} onClick={enviar}>{busy ? <Spinner /> : <ShoppingBag size={16} />} {cuenta ? "Comprar" : "Continuar"}</Btn>
+        </div>
+      </div>
+    ) : <Btn variant="outline" onClick={onClose}>Ver el catálogo</Btn>}>
       {!pares.length ? (
-        <div className="py-8 text-center text-sm text-slate-500">Tu carrito está vacío. Toca <b>Añadir al carrito</b> en los pares que te gusten, o <b>Lo compro</b> para comprar uno directo.</div>
+        <div className="py-8 text-center text-sm text-slate-500">
+          <ShoppingBag size={32} className="mx-auto text-slate-300 mb-2" />
+          Tu carrito está vacío. Toca el botón <b>+ carrito</b> en los pares que te gusten, o <b>Lo compro</b> para comprar uno directo.
+        </div>
       ) : (
         <>
-          <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
-            {pares.map((p) => (
-              <div key={p.id} className="flex items-center gap-3 p-2.5">
-                <div className="w-14 h-14 rounded-lg overflow-hidden vx-photo shrink-0"><ProductPhoto p={p} /></div>
-                <div className="flex-1 min-w-0"><div className="text-sm font-semibold truncate">{p.marca} {p.modelo}</div><div className="text-xs text-slate-500">Talla {String(p.talla).replace(".", ",")}{p.cm ? ` · ${fcm(p.cm)}` : ""} · {p.color}</div></div>
-                <span className="vx-num text-sm font-semibold">{bs0(p.precio)}</span>
-                <button className="p-1.5 text-slate-400 hover:text-rose-600" onClick={() => onQuitar(p.id)} aria-label={`Quitar ${p.marca} ${p.modelo}`}><X size={16} /></button>
-              </div>
-            ))}
-            <div className="flex justify-between p-3 text-sm font-semibold vx-num"><span>Total de los pares</span><span>{bs0(total)}</span></div>
-          </div>
-
-          <div>
-            <div className="text-xs font-semibold text-slate-700 mb-1.5">¿Cómo lo recibes?</div>
-            <div className="grid sm:grid-cols-2 gap-2" role="radiogroup" aria-label="Entrega">
-              {ENTREGAS.map(({ k, titulo, desc, icon: I }) => (
-                <button key={k} type="button" role="radio" aria-checked={modo === k} onClick={() => setModo(k)} className={`text-left rounded-xl border p-3 ${modo === k ? "border-purple-700 ring-1 ring-purple-700 bg-purple-50" : "border-slate-200 hover:bg-slate-50"}`}>
-                  <I size={18} className={modo === k ? "text-purple-700" : "text-slate-400"} />
-                  <span className="block text-sm font-semibold text-slate-900 mt-1">{titulo}</span><span className="block text-xs text-slate-500 mt-0.5">{desc}</span>
-                </button>
+          <Paso n={1} titulo={directo ? "Tu par" : "Tus pares"}>
+            <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+              {pares.map((p) => (
+                <div key={p.id} className="flex items-center gap-3 p-2.5">
+                  <div className="w-14 h-14 rounded-lg overflow-hidden vx-photo shrink-0"><ProductPhoto p={p} /></div>
+                  <div className="flex-1 min-w-0"><div className="text-sm font-semibold truncate">{p.marca} {p.modelo}</div><div className="text-xs text-slate-500">Talla {String(p.talla).replace(".", ",")}{p.cm ? ` · ${fcm(p.cm)}` : ""} · {p.color}</div></div>
+                  <span className="vx-num text-sm font-semibold">{bs0(p.precio)}</span>
+                  <button className="w-9 h-9 grid place-items-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50" onClick={() => onQuitar(p.id)} aria-label={`Quitar ${p.marca} ${p.modelo}`}><Trash2 size={16} /></button>
+                </div>
               ))}
             </div>
-          </div>
-          {modo === "cochabamba" && paqs.length > 1 && (
-            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Paquetería">
-              {paqs.map((x) => <button key={x.id} type="button" role="radio" aria-checked={paqElegida?.id === x.id} onClick={() => setPaqId(x.id)} className={`px-3 py-1.5 rounded-full text-sm border ${paqElegida?.id === x.id ? "bg-purple-700 text-white border-purple-700" : "bg-white text-slate-700 border-slate-300"}`}>{x.nombre}</button>)}
+          </Paso>
+
+          <Paso n={2} titulo="¿Cómo lo recibes?">
+            <div className="space-y-2" role="radiogroup" aria-label="Forma de entrega">
+              {entregas.map(({ k, titulo, desc, icon: I }) => {
+                const on = modo === k;
+                return (
+                  <div key={k} className={`rounded-xl border transition-colors ${on ? "border-purple-700 ring-1 ring-purple-700 bg-purple-50/40" : "border-slate-200"}`}>
+                    <button type="button" role="radio" aria-checked={on} onClick={() => setModo(k)} className="w-full flex items-center gap-3 p-3 text-left">
+                      <span className={`w-5 h-5 rounded-full border-2 grid place-items-center shrink-0 ${on ? "border-purple-700" : "border-slate-300"}`}>{on && <span className="w-2.5 h-2.5 rounded-full bg-purple-700" />}</span>
+                      <I size={20} className={`shrink-0 ${on ? "text-purple-700" : "text-slate-400"}`} />
+                      <span className="flex-1 min-w-0"><span className="block text-sm font-semibold text-slate-900">{titulo}</span><span className="block text-xs text-slate-500">{desc}</span></span>
+                    </button>
+                    {on && k === "cochabamba" && (
+                      <div className="px-3 pb-3 space-y-2">
+                        {paqs.length > 1 && (
+                          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Paquetería">
+                            {paqs.map((x) => <button key={x.id} type="button" role="radio" aria-checked={paqElegida?.id === x.id} onClick={() => setPaqId(x.id)} className={`h-9 px-3 rounded-full text-sm font-medium border ${paqElegida?.id === x.id ? "bg-purple-700 text-white border-purple-700" : "bg-white text-slate-700 border-slate-300"}`}>{x.nombre}</button>)}
+                          </div>
+                        )}
+                        {paqElegida && <MapaPaqueteria p={paqElegida} alto={160} />}
+                      </div>
+                    )}
+                    {on && k === "tienda" && cfg.tienda && (
+                      <div className="px-3 pb-3">
+                        <div className="rounded-lg bg-white border border-slate-200 px-3 py-2.5 text-sm space-y-1">
+                          <div className="font-semibold text-slate-900 flex items-center gap-1.5"><MapPin size={14} className="text-purple-700" />{cfg.tienda.nombre}{cfg.tienda.zona ? ` · ${cfg.tienda.zona}` : ""}</div>
+                          {cfg.tienda.indicaciones && <div className="text-xs text-slate-600">{cfg.tienda.indicaciones}</div>}
+                          <div className="text-xs text-slate-500">Te mostramos la dirección exacta y el mapa en <b>Mis pedidos</b> cuando pagues.</div>
+                        </div>
+                      </div>
+                    )}
+                    {on && k === "envio" && (
+                      <div className="px-3 pb-3 grid sm:grid-cols-2 gap-3">
+                        <Field label="¿A dónde lo enviamos?">
+                          <Select value={destino} onChange={(e) => setDestino(e.target.value)} options={[{ value: "", label: "Elige el lugar" }, ...cfg.destinos.filter((d) => d !== "Cochabamba").map((d) => ({ value: d, label: d })), { value: "__otro", label: "Otra ciudad o provincia" }]} />
+                        </Field>
+                        {destino === "__otro" && <Field label="Escribe el lugar"><Input value={otroDestino} maxLength={80} placeholder="Ej.: Punata, Montero, Riberalta" onChange={(e) => setOtroDestino(e.target.value)} /></Field>}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
-          )}
-          {modo === "cochabamba" && paqElegida && <MapaPaqueteria p={paqElegida} alto={170} />}
-          {modo === "envio" && (
+          </Paso>
+
+          <Paso n={3} titulo="¿Quién lo recoge?">
             <div className="grid sm:grid-cols-2 gap-3">
-              <Field label="¿A dónde lo enviamos?">
-                <Select value={destino} onChange={(e) => setDestino(e.target.value)} options={[{ value: "", label: "Elige el lugar" }, ...cfg.destinos.filter((d) => d !== "Cochabamba").map((d) => ({ value: d, label: d })), { value: "__otro", label: "Otra ciudad o provincia" }]} />
-              </Field>
-              {destino === "__otro" && <Field label="Escribe el lugar"><Input value={otroDestino} maxLength={80} placeholder="Ej.: Punata, Montero, Riberalta" onChange={(e) => setOtroDestino(e.target.value)} /></Field>}
+              <Field label="Nombre completo"><Input value={recibe} maxLength={100} autoComplete="name" placeholder="Como figura en su carnet" onChange={(e) => setRecibe(e.target.value)} /></Field>
+              <Field label={pideCi ? "Carnet de identidad (CI)" : "Carnet (CI) · opcional"} hint={pideCi ? "Te lo pedirán al recoger." : null}><Input value={ci} maxLength={30} inputMode="text" placeholder="Ej.: 1234567 CB" onChange={(e) => setCi(e.target.value)} /></Field>
             </div>
-          )}
-          <div className="grid sm:grid-cols-2 gap-3">
-            <Field label="Nombre de quien recoge"><Input value={recibe} maxLength={100} autoComplete="name" placeholder="Nombre completo" onChange={(e) => setRecibe(e.target.value)} /></Field>
-            <Field label="Carnet de identidad (CI)" hint="Te lo pedirán al recoger."><Input value={ci} maxLength={30} placeholder="Ej.: 1234567 CB" onChange={(e) => setCi(e.target.value)} /></Field>
+            {verNota || nota ? (
+              <Field label="Nota para nosotros (opcional)"><Input value={nota} maxLength={300} placeholder="Algo que debamos saber" onChange={(e) => setNota(e.target.value)} /></Field>
+            ) : (
+              <button type="button" className="text-sm font-semibold text-purple-700 flex items-center gap-1" onClick={() => setVerNota(true)}><Plus size={15} /> Agregar una nota</button>
+            )}
+          </Paso>
+
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 space-y-1.5">
+            <div className="flex gap-2"><QrCode size={15} className="shrink-0 text-purple-700" /><span><b>Después de comprar</b> pagas con QR y subes tu comprobante en <b>Mis pedidos</b>.</span></div>
+            <div className="flex gap-2"><Clock size={15} className="shrink-0 text-purple-700" /><span>Cada par es único: <b>se lo lleva quien pague primero</b>.{modo === "envio" ? " La encomienda se paga al recoger." : ""}</span></div>
           </div>
-          <Field label="Nota para nosotros (opcional)"><Input value={nota} maxLength={300} placeholder="Algo que debamos saber" onChange={(e) => setNota(e.target.value)} /></Field>
-          <div className="rounded-xl bg-purple-50 p-3 text-xs text-purple-900 flex gap-2"><QrCode size={16} className="shrink-0 text-purple-700" /><span>Pagas con QR. Se lo lleva quien pague primero.{modo === "envio" ? " La encomienda se paga al recoger." : ""}</span></div>
-          {!cuenta && <div className="rounded-xl bg-cyan-50 p-3 text-sm text-cyan-900 flex gap-2"><User size={16} className="shrink-0 mt-0.5" /> Para comprar, crea tu cuenta. Tus pares siguen guardados.</div>}
-          {falta && pares.length > 0 && <p className="text-xs text-amber-700">{falta}</p>}
+          {!cuenta && <div className="rounded-xl bg-cyan-50 p-3 text-sm text-cyan-900 flex gap-2"><User size={16} className="shrink-0 mt-0.5" /> Para comprar, crea tu cuenta o ingresa. Tus pares siguen guardados.</div>}
           <Contacto cfg={cfg} pedido="" mensaje={`Hola VORTEX SNEAKERS, tengo una duda sobre ${pares.map((p) => `${p.marca} ${p.modelo} (${p.codigo})`).join(", ")}.`} texto="¿Tienes alguna duda? Escríbenos" />
         </>
       )}
@@ -521,6 +596,7 @@ function MiCuenta({ cuenta, onClose, onSalir, onGuardado, onPedidos }) {
 const textoEntrega = (e) => {
   if (!e?.entrega) return "";
   if (e.modo === "cochabamba") return `Recojo en ${e.transportista || "paquetería de Cochabamba"}`;
+  if (e.modo === "tienda") return `${e.transportista || "Recojo en tienda"} (Cochabamba)`;
   if (e.entrega === "Recojo en punto") return "Recoges en tienda (Cochabamba)";
   if (e.entrega === "Delivery Cochabamba") return `Envío a: ${e.direccion}`;
   return `Envío a ${e.destino}${e.transportista ? ` por ${e.transportista}` : ""}`;
@@ -536,7 +612,18 @@ function estadoPedido(items) {
   const v = conVenta?.venta || null;
   const comp = items.find((x) => x.comprobante)?.comprobante || null;
   const cancelado = !porPagar.length && !apartados.length && !v;
-  return { porPagar, libres, apartados, v, comp, cancelado, envio: items[0].envio || {}, vence: porPagar[0]?.vence };
+  const punto = items.find((x) => x.punto)?.punto || null; // dirección de la tienda (solo si ya pagó)
+  return { porPagar, libres, apartados, v, comp, cancelado, punto, envio: items[0].envio || {}, vence: porPagar[0]?.vence };
+}
+
+/** Un paso numerado del proceso de compra */
+function Paso({ n, titulo, children }) {
+  return (
+    <section className="space-y-2.5">
+      <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900"><span className="w-6 h-6 rounded-full bg-slate-900 text-white grid place-items-center text-xs">{n}</span>{titulo}</h3>
+      {children}
+    </section>
+  );
 }
 
 const waTienda = (tel, texto) => `https://wa.me/${String(tel).startsWith("591") || String(tel).startsWith("+") ? String(tel).replace("+", "") : "591" + tel}?text=${encodeURIComponent(texto)}`;
@@ -552,13 +639,16 @@ function Contacto({ cfg, pedido, texto = "¿Tienes dudas? Escríbenos", mensaje 
 function Seguimiento({ est }) {
   const { v, comp, envio } = est;
   const enCbba = envio.modo === "cochabamba";
+  const enTienda = envio.modo === "tienda";
   const etapa = v?.entrega || "";
   const pasos = [
     { t: "Pedido recibido", ok: true },
     { t: v ? "Pago aprobado" : comp?.estado === "En revisión" ? "Pago en revisión" : "Pago", ok: !!v, sub: !v ? (comp?.estado === "En revisión" ? "Estamos verificando" : "Esperando tu pago") : "" },
-    { t: "Preparando", ok: ETAPAS_LISTO.includes(etapa) },
-    { t: enCbba ? "En la paquetería" : "Enviado", ok: etapa === "Enviado" || etapa === "Entregado", sub: v?.fecha_envio && !(etapa === "Enviado" || etapa === "Entregado") ? `Fecha: ${fdate(v.fecha_envio)}` : "" },
-    { t: enCbba ? "Recogido" : "Entregado", ok: etapa === "Entregado" },
+    { t: "Preparando", ok: enTienda ? ["Preparando", ...ETAPAS_LISTO].includes(etapa) : ETAPAS_LISTO.includes(etapa) },
+    enTienda
+      ? { t: "Listo para recoger", ok: ETAPAS_LISTO.includes(etapa), sub: "" }
+      : { t: enCbba ? "En la paquetería" : "Enviado", ok: etapa === "Enviado" || etapa === "Entregado", sub: v?.fecha_envio && !(etapa === "Enviado" || etapa === "Entregado") ? `Fecha: ${fdate(v.fecha_envio)}` : "" },
+    { t: enCbba || enTienda ? "Recogido" : "Entregado", ok: etapa === "Entregado" },
   ];
   const actual = pasos.findIndex((p) => !p.ok);
   return (
@@ -632,8 +722,8 @@ function SubirComprobante({ pedido, total, varios = false, toast, onListo }) {
   });
   return (
     <div className="rounded-xl border border-slate-200 p-3 space-y-2.5">
-      <div className="text-sm font-semibold text-slate-900">Sube tu comprobante de pago</div>
-      {varios && <p className="text-xs text-slate-600">Si pagaste con varios QR, sube <b>un comprobante por cada pago</b> (hasta 6).</p>}
+      <div className="text-xs text-slate-600">Una captura o foto del pago hecho en tu banco.</div>
+      {varios &&<p className="text-xs text-slate-600">Si pagaste con varios QR, sube <b>un comprobante por cada pago</b> (hasta 6).</p>}
       <div className="flex flex-wrap gap-2 items-center">
         {files.map((f, i) => <Miniatura key={i + f.name} file={f} onQuitar={() => setFiles(files.filter((_, j) => j !== i))} />)}
         {!files.length && <div className="w-16 h-16 rounded-lg bg-slate-50 border border-slate-200 grid place-items-center"><Upload size={22} className="text-slate-300" /></div>}
@@ -732,7 +822,19 @@ function MisPedidos({ onVolver, toast, recargarCatalogo, cfg, destacar = "" }) {
                     <MapaPaqueteria className="mt-2" alto={170} p={{ nombre: est.envio.transportista, direccion: est.envio.paq_dir, mapa: est.envio.paq_mapa, lat: est.envio.paq_lat, lng: est.envio.paq_lng }} />
                   </details>
                 )}
-                {v && (v.fecha_envio || v.guia) && (
+                {!est.cancelado && est.envio.modo === "tienda" && (
+                  <div className="mx-4 mb-3">
+                    {est.punto ? (
+                      <>
+                        <div className="text-sm font-semibold text-slate-900 mb-1.5 flex items-center gap-1"><Store size={14} className="text-purple-700" /> Dónde recoger tu pedido</div>
+                        <MapaPaqueteria alto={170} p={{ ...est.punto, esTienda: true }} />
+                      </>
+                    ) : (
+                      <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600 flex gap-1.5"><Store size={14} className="shrink-0 text-purple-700" /> Recoges en nuestra tienda. Te mostramos la dirección exacta aquí cuando subas tu comprobante.</p>
+                    )}
+                  </div>
+                )}
+                {v && (v.fecha_envio || v.guia) && est.envio.modo !== "tienda" && (
                   <div className="mx-4 mb-3 rounded-lg bg-cyan-50 px-3 py-2 text-sm text-cyan-900 flex flex-wrap gap-x-4 gap-y-0.5">
                     {v.fecha_envio && <span><Truck size={13} className="inline -mt-0.5 mr-1" />{est.envio.modo === "cochabamba" ? "Lo dejamos en la paquetería el" : "Fecha de envío:"} <b>{fdate(v.fecha_envio)}</b></span>}
                     {v.guia && <span>N.º de guía: <b>{v.guia}</b></span>}
@@ -765,11 +867,15 @@ function MisPedidos({ onVolver, toast, recargarCatalogo, cfg, destacar = "" }) {
                   {enRevision && <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5 text-sm text-amber-900 flex gap-2"><Clock size={16} className="shrink-0 mt-0.5" /><span><b>Pago en revisión.</b> Tus pares ya están apartados.</span></div>}
                   {enRevision && (comp.n || 0) < 6 && <AgregarComprobante pedido={k} toast={toast} onListo={cargar} />}
                   {rechazado && <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2.5 text-sm text-rose-800 flex gap-2"><AlertTriangle size={16} className="shrink-0 mt-0.5" /><span><b>Pago no aprobado:</b> {comp.motivo}.</span></div>}
-                  {v && comp?.estado === "Aprobado" && <div className="rounded-xl bg-cyan-50 border border-cyan-200 px-3 py-2.5 text-sm text-cyan-900 flex gap-2"><CheckCircle2 size={16} className="shrink-0 mt-0.5" /><span><b>¡Pago aprobado!</b> Aquí verás tu envío.</span></div>}
+                  {v && comp?.estado === "Aprobado" && <div className="rounded-xl bg-cyan-50 border border-cyan-200 px-3 py-2.5 text-sm text-cyan-900 flex gap-2"><CheckCircle2 size={16} className="shrink-0 mt-0.5" /><span><b>¡Pago aprobado!</b> {est.envio.modo === "tienda" ? "Aquí verás cuándo está listo para recoger." : "Aquí verás tu envío."}</span></div>}
                   {(enRevision || rechazado || (v && comp)) && <Contacto cfg={cfg} pedido={k} texto={rechazado ? "Escríbenos" : "¿Dudas sobre tu pedido? Escríbenos"} />}
                   {porPagar.length > 0 && !enRevision && (libres.length ? (
                     <>
-                      <p className="text-xs text-slate-600 flex items-start gap-1"><AlertTriangle size={12} className="mt-0.5 shrink-0 text-amber-600" /> Se lo lleva quien pague primero. Paga antes del {ftime(est.vence)}.</p>
+                      <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5 text-sm text-amber-900">
+                        <div className="font-semibold flex items-center gap-1.5"><AlertTriangle size={15} className="shrink-0" /> Falta tu pago</div>
+                        <div className="text-xs mt-0.5">Se lo lleva quien pague primero. Paga antes del <b>{ftime(est.vence)}</b>.</div>
+                      </div>
+                      <h4 className="flex items-center gap-2 text-sm font-bold text-slate-900"><span className="w-6 h-6 rounded-full bg-slate-900 text-white grid place-items-center text-xs">1</span>Paga con QR</h4>
                       {(() => {
                         const qt = libres[0]?.qr_total;
                         const sinQr = libres.some((x) => !x.qr);
@@ -785,6 +891,7 @@ function MisPedidos({ onVolver, toast, recargarCatalogo, cfg, destacar = "" }) {
                         );
                         return <PagosQr items={libres} onAbrir={setQrAbierto} />;
                       })()}
+                      <h4 className="flex items-center gap-2 text-sm font-bold text-slate-900 pt-1"><span className="w-6 h-6 rounded-full bg-slate-900 text-white grid place-items-center text-xs">2</span>Sube tu comprobante</h4>
                       <SubirComprobante pedido={k} total={porCobrar} varios={new Set(libres.map((x) => x.qr?.ruta || x.reserva)).size > 1} toast={toast} onListo={subido} />
                     </>
                   ) : (
@@ -852,7 +959,7 @@ function PagarQr({ qr, onClose, toast }) {
       <ol className="text-sm text-slate-700 space-y-1.5 list-decimal pl-5">
         <li>Abre la app de tu banco y elige <b>Pagar con QR</b>.</li>
         <li>Escanea este código o súbelo desde tu galería (toca <b>Guardar QR</b>).</li>
-        <li>Guarda la captura del comprobante y súbela en tu pedido, en <b>Sube tu comprobante de pago</b>.</li>
+        <li>Guarda la captura del comprobante y súbela en tu pedido, en el paso <b>2. Sube tu comprobante</b>.</li>
       </ol>
     </Modal>
   );

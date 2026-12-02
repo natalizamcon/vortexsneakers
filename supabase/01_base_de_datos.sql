@@ -2629,6 +2629,237 @@ end $$;
 grant execute on function public.tienda_config() to anon, authenticated;
 grant execute on function public.cliente_pedir(uuid[], text, jsonb, text) to authenticated;
 
+
+-- =====================================================================
+--  TRES FORMAS DE RECIBIR EL PEDIDO
+--  1. Recoger en paquetería (MARKET B y las que agregues, con mapa)
+--  2. Recoger en nuestra tienda (domicilio). La dirección exacta solo la ve
+--     el cliente que ya pagó; antes de pagar solo se muestra la zona.
+--  3. Envío a otro departamento por encomienda
+-- =====================================================================
+
+alter table public.configuracion add column if not exists recojo_tienda jsonb not null
+  default jsonb_build_object('nombre', 'Recojo en tienda', 'zona', '', 'direccion', '', 'mapa', '',
+                             'lat', null, 'lng', null, 'indicaciones', 'Coordina el día y la hora por WhatsApp.', 'activa', false);
+
+-- MARKET B: dirección completa (solo si todavía tenía la dirección corta de antes)
+update public.configuracion
+   set paqueterias = (select jsonb_agg(case when pq->>'id' = 'market-b' and coalesce(pq->>'direccion', '') in ('', 'Av. Heroínas, Cochabamba')
+                                            then pq || jsonb_build_object('direccion', 'Av. Heroínas entre Ayacucho y Junín')
+                                            else pq end)
+                        from jsonb_array_elements(paqueterias) pq)
+ where id = 1 and jsonb_array_length(paqueterias) > 0;
+
+-- Datos públicos de la tienda: de la tienda (domicilio) solo nombre, zona e indicaciones
+create or replace function public.tienda_config()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('destinos', c.destinos, 'vigencia_horas', c.vigencia_horas,
+                            'whatsapp', c.whatsapp, 'paqueteria', c.paqueteria_cbba,
+                            'paqueterias', coalesce((select jsonb_agg(p) from jsonb_array_elements(c.paqueterias) p
+                                                      where coalesce((p->>'activa')::boolean, true)), '[]'::jsonb),
+                            'tienda', case when coalesce((c.recojo_tienda->>'activa')::boolean, false)
+                                           then jsonb_build_object('nombre', coalesce(nullif(c.recojo_tienda->>'nombre', ''), 'Recojo en tienda'),
+                                                                   'zona', coalesce(c.recojo_tienda->>'zona', ''),
+                                                                   'indicaciones', coalesce(c.recojo_tienda->>'indicaciones', ''))
+                                           else null end)
+    from public.configuracion c where id = 1
+$$;
+
+-- Comprar: ahora también "tienda" (recojo en nuestra tienda)
+create or replace function public.cliente_pedir(p_productos uuid[], p_tipo text, p_envio jsonb, p_nota text)
+returns text language plpgsql security definer set search_path = public as $$
+declare
+  v_c uuid := public._mi_cliente();
+  v_modo text := coalesce(p_envio->>'modo', '');
+  v_destino text := left(trim(coalesce(p_envio->>'destino', '')), 80);
+  v_recibe text := left(trim(coalesce(p_envio->>'recibe', '')), 100);
+  v_ci text := left(trim(coalesce(p_envio->>'ci', '')), 30);
+  v_envio jsonb;
+  v_paq jsonb;
+  v_tienda jsonb := (select recojo_tienda from public.configuracion where id = 1);
+  v_horas int := coalesce((select vigencia_horas from public.configuracion where id = 1), 48);
+  v_grupo text;
+  v_res text;
+  v_texto text;
+  p record;
+  n int := coalesce(array_length(p_productos, 1), 0);
+begin
+  if v_c is null then raise exception 'Inicia sesión con tu cuenta de cliente para hacer pedidos.'; end if;
+  if n = 0 then raise exception 'Elige al menos un par.'; end if;
+  if n > 5 then raise exception 'Puedes pedir hasta 5 pares a la vez.'; end if;
+  if (select count(*) from public.reservas where cliente_id = v_c and web and estado in ('Por pagar','Activa')) + n > 5 then
+    raise exception 'Ya tienes pedidos sin terminar. Paga o cancela los que tienes en "Mis pedidos".';
+  end if;
+  if v_modo = 'cochabamba' then
+    v_destino := 'Cochabamba';
+    select pq.valor into v_paq from jsonb_array_elements(coalesce((select paqueterias from public.configuracion where id = 1), '[]'::jsonb)) as pq(valor)
+     where coalesce((pq.valor->>'activa')::boolean, true)
+     order by (pq.valor->>'id' = coalesce(p_envio->>'paqueteria', '')) desc
+     limit 1;
+    if v_paq is not null and coalesce(p_envio->>'paqueteria', '') <> '' and v_paq->>'id' <> p_envio->>'paqueteria' then
+      raise exception 'Esa paquetería ya no está disponible. Elige otra.';
+    end if;
+  elsif v_modo = 'tienda' then
+    if not coalesce((v_tienda->>'activa')::boolean, false) then
+      raise exception 'El recojo en tienda no está disponible por ahora. Elige otra forma de entrega.';
+    end if;
+    v_destino := 'Cochabamba';
+  elsif v_modo = 'envio' then
+    if v_destino = '' then raise exception 'Escribe a qué departamento, ciudad o provincia se envía.'; end if;
+  else
+    raise exception 'Elige cómo quieres recibir tu pedido.';
+  end if;
+  if v_recibe = '' then raise exception 'Escribe el nombre de quien recoge.'; end if;
+  if v_modo <> 'tienda' and length(v_ci) < 4 then raise exception 'Escribe el carnet de identidad (CI) de quien recoge.'; end if;
+
+  if v_modo = 'tienda' then
+    -- La dirección exacta NO se guarda aquí: el cliente la ve en "Mis pedidos" cuando ya pagó
+    v_envio := jsonb_build_object('entrega', 'Recojo en punto', 'modo', 'tienda', 'destino', 'Cochabamba',
+      'recibe', v_recibe, 'ci', v_ci, 'transportista', coalesce(nullif(v_tienda->>'nombre', ''), 'Recojo en tienda'),
+      'direccion', '', 'pagaCliente', false, 'delivery', 0);
+    v_texto := 'recojo en tienda';
+  else
+    v_envio := jsonb_build_object('entrega', 'Encomienda', 'modo', v_modo, 'destino', v_destino,
+      'recibe', v_recibe, 'ci', v_ci, 'transportista', coalesce(v_paq->>'nombre', ''),
+      'paq_id', coalesce(v_paq->>'id', ''), 'paq_dir', coalesce(v_paq->>'direccion', ''), 'paq_mapa', coalesce(v_paq->>'mapa', ''),
+      'paq_lat', v_paq->'lat', 'paq_lng', v_paq->'lng', 'direccion', '', 'pagaCliente', true, 'delivery', 0);
+    v_texto := case when v_modo = 'cochabamba' then 'paquetería ' || coalesce(v_paq->>'nombre', 'Cochabamba') else 'encomienda a ' || v_destino end;
+  end if;
+
+  for p in select * from public.productos where id = any(p_productos) order by codigo loop
+    if p.estado <> 'Disponible' then
+      raise exception '% ya no está disponible. Quítalo de tu pedido e inténtalo otra vez.', p.marca || ' ' || p.modelo || ' (' || p.codigo || ')';
+    end if;
+    if exists (select 1 from public.reservas where cliente_id = v_c and producto_id = p.id and web and estado = 'Por pagar') then
+      raise exception '% ya está en uno de tus pedidos por pagar. Revisa "Mis pedidos".', p.marca || ' ' || p.modelo;
+    end if;
+  end loop;
+  if (select count(*) from public.productos where id = any(p_productos)) <> n then
+    raise exception 'Uno de los pares ya no está en el catálogo. Recarga la página.';
+  end if;
+
+  v_grupo := public._codigo('WEB-', nextval('public.seq_pedido_web'), 3);
+  for p in select * from public.productos where id = any(p_productos) order by codigo loop
+    v_res := public._codigo('RES-', nextval('public.seq_reserva'), 3);
+    insert into public.reservas(id, producto_id, cliente_id, canal, vence, adelanto, estado, envio, obs, web, tipo_web, pedido_web, creado_por)
+    values (v_res, p.id, v_c, 'App VORTEX', now() + make_interval(hours => v_horas), 0, 'Por pagar', v_envio,
+            left(trim(coalesce(p_nota, '')), 300), true, 'Compra', v_grupo, null);
+  end loop;
+
+  perform public._audit(null, 'Pedido de la tienda en línea', v_grupo, format('Por pagar · %s par(es) · %s', n, v_texto));
+  return v_grupo;
+end $$;
+
+-- Aprobar el pago: si el cliente recoge en la tienda, la venta queda como "Recojo en punto"
+create or replace function public.aprobar_comprobante(p_comprobante uuid, p_monto numeric, p_metodo text, p_fecha_envio date, p_guia text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v uuid := public._exigir(array['admin','vendedor']);
+  c record;
+  r record;
+  v_res text[];
+  v_items jsonb;
+  v_total numeric;
+  v_adelantos numeric;
+  v_pago numeric;
+  v_entrega jsonb;
+  v_venta text;
+  v_tienda boolean;
+begin
+  select * into c from public.comprobantes where id = p_comprobante for update;
+  if not found then raise exception 'Ese comprobante ya no existe.'; end if;
+  if c.estado <> 'En revisión' then raise exception 'Ese comprobante ya fue revisado.'; end if;
+
+  select array_agg(rv.id order by rv.id),
+         jsonb_agg(jsonb_build_object('producto_id', rv.producto_id, 'precio', pr.precio)),
+         coalesce(sum(pr.precio), 0)
+    into v_res, v_items, v_total
+    from public.reservas rv join public.productos pr on pr.id = rv.producto_id
+   where rv.pedido_web = c.pedido_web and rv.web and rv.estado = 'Activa';
+
+  if v_res is null then
+    select venta_id into v_venta from public.reservas
+     where pedido_web = c.pedido_web and web and estado = 'Convertida' and venta_id is not null limit 1;
+    if v_venta is null then raise exception 'Este pedido no tiene pares apartados (otra persona pagó primero). Recházalo para avisar al cliente.'; end if;
+  else
+    select * into r from public.reservas where id = v_res[1];
+    select coalesce(sum(monto), 0) into v_adelantos from public.pagos
+     where reserva_id = any(v_res) and not anulado and venta_id is null;
+    v_pago := coalesce(p_monto, v_total - v_adelantos);
+    if v_pago < 0 then v_pago := 0; end if;
+    v_tienda := coalesce(r.envio->>'modo', '') = 'tienda';
+    v_entrega := jsonb_build_object(
+      'tipo', case when v_tienda then 'Recojo en punto' else 'Encomienda' end,
+      'destino', case when v_tienda then '' else coalesce(r.envio->>'destino', '') end,
+      'transportista', coalesce(r.envio->>'transportista', ''),
+      'recibe', coalesce(r.envio->>'recibe', ''), 'ci', coalesce(r.envio->>'ci', ''), 'modo', coalesce(r.envio->>'modo', ''), 'direccion', '',
+      'costo', 0, 'pagaCliente', not v_tienda, 'fechaEstimada', p_fecha_envio, 'guia', left(trim(coalesce(p_guia, '')), 80));
+    v_venta := public.registrar_venta(c.cliente_id, 'App VORTEX', v_items, v_res, v_pago, coalesce(nullif(p_metodo, ''), 'QR'),
+                                      v_entrega, 'Pago verificado con comprobante · ' || c.pedido_web, false, false);
+  end if;
+
+  update public.comprobantes
+     set estado = 'Aprobado', venta_id = v_venta, ruta = null, archivos = '{}', revisado_por = v, revisado_en = now()
+   where id = c.id;
+  perform public._audit(v, 'Aprobó comprobante', c.pedido_web, v_venta);
+  return jsonb_build_object('venta', v_venta, 'ruta', c.ruta, 'rutas', to_jsonb(c.archivos));
+end $$;
+
+-- Pedidos del cliente: si recoge en la tienda y ya pagó, recibe la dirección exacta y el mapa
+create or replace function public.cliente_mis_pedidos()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(x order by x->>'creado' desc), '[]'::jsonb) from (
+    select jsonb_build_object(
+      'reserva', r.id, 'pedido', r.pedido_web, 'tipo', r.tipo_web, 'estado', r.estado, 'vence', r.vence,
+      'creado', r.creado_en, 'envio', r.envio, 'obs', case when r.estado = 'Cancelada' then r.obs else '' end,
+      'disponible', p.estado = 'Disponible',
+      'par', jsonb_build_object('codigo', p.codigo, 'marca', p.marca, 'modelo', p.modelo, 'talla', p.talla, 'cm', p.cm,
+             'color', p.color, 'precio', coalesce(vi.precio, p.precio),
+             'foto', (select f.ruta from public.producto_fotos f where f.producto_id = p.id order by f.orden, f.creado_en limit 1)),
+      'qr', case when q.id is not null and (r.estado in ('Activa', 'Por pagar') or (v.id is not null and v.estado = 'Activa' and not v.regalo
+                  and (select coalesce(sum(pg.monto), 0) from public.pagos pg where pg.venta_id = v.id and not pg.anulado)
+                    < (select coalesce(sum(i.precio), 0) from public.venta_items i where i.venta_id = v.id and i.activo)))
+             then jsonb_build_object('ruta', q.ruta, 'monto', q.monto, 'nombre', q.nombre) else null end,
+      'qr_total', case when r.estado = 'Por pagar' then (
+          select jsonb_build_object('ruta', qt.ruta, 'monto', qt.monto, 'nombre', qt.nombre, 'total', tt.total)
+            from (select coalesce(sum(pp.precio), 0) as total, count(*) as n
+                    from public.reservas r2 join public.productos pp on pp.id = r2.producto_id
+                   where r2.pedido_web = r.pedido_web and r2.cliente_id = r.cliente_id and r2.web
+                     and r2.estado = 'Por pagar' and pp.estado = 'Disponible') tt
+            join lateral (select q2.* from public.qr_pagos q2
+                           where q2.monto = tt.total or q2.monto is null
+                           order by (q2.monto is null), q2.creado_en desc limit 1) qt on true
+           where tt.n > 0) end,
+      'comprobante', (select jsonb_build_object('estado', cp.estado, 'motivo', cp.motivo, 'monto', cp.monto, 'creado', cp.creado_en,
+                                                'n', coalesce(array_length(cp.archivos, 1), 0))
+                        from public.comprobantes cp where cp.pedido_web = r.pedido_web and cp.cliente_id = r.cliente_id
+                       order by cp.creado_en desc limit 1),
+      'punto', case when r.envio->>'modo' = 'tienda' and (r.estado = 'Activa' or (v.id is not null and v.estado = 'Activa')) then (
+          select jsonb_build_object('nombre', coalesce(nullif(c.recojo_tienda->>'nombre', ''), 'Recojo en tienda'),
+                                    'direccion', concat_ws(' · ', nullif(c.recojo_tienda->>'direccion', ''), nullif(c.recojo_tienda->>'zona', '')),
+                                    'mapa', coalesce(c.recojo_tienda->>'mapa', ''), 'lat', c.recojo_tienda->'lat', 'lng', c.recojo_tienda->'lng',
+                                    'indicaciones', coalesce(c.recojo_tienda->>'indicaciones', ''))
+            from public.configuracion c where c.id = 1) end,
+      'venta', case when v.id is null then null else jsonb_build_object(
+             'id', v.id, 'estado', v.estado, 'entrega', v.pedido, 'regalo', v.regalo,
+             'fecha_envio', v.entrega->>'fechaEstimada', 'guia', coalesce(v.entrega->>'guia', ''),
+             'total', (select coalesce(sum(i.precio), 0) from public.venta_items i where i.venta_id = v.id and i.activo),
+             'pagado', (select coalesce(sum(pg.monto), 0) from public.pagos pg where pg.venta_id = v.id and not pg.anulado)) end
+    ) as x
+    from public.reservas r
+    join public.productos p on p.id = r.producto_id
+    left join public.qr_pagos q on q.id = p.qr_id
+    left join public.ventas v on v.id = r.venta_id
+    left join public.venta_items vi on vi.venta_id = v.id and vi.producto_id = p.id and vi.activo
+    where r.web and r.cliente_id = public._mi_cliente()
+  ) t
+$$;
+
+grant execute on function public.tienda_config() to anon, authenticated;
+grant execute on function public.cliente_pedir(uuid[], text, jsonb, text) to authenticated;
+grant execute on function public.aprobar_comprobante(uuid, numeric, text, date, text) to authenticated;
+grant execute on function public.cliente_mis_pedidos() to authenticated;
+
 -- Avisar a Supabase que hay funciones nuevas
 notify pgrst, 'reload schema';
 

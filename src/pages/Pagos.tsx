@@ -9,7 +9,7 @@ import { waLink } from "./Sales";
 export const entregaWeb = (e) => {
   if (!e?.entrega) return "";
   if (e.modo === "cochabamba") return `Paquetería en Cochabamba${e.transportista ? ` (${e.transportista})` : ""}`;
-  if (e.entrega === "Recojo en punto") return "Recoge en tienda";
+  if (e.modo === "tienda" || e.entrega === "Recojo en punto") return "Recoge en nuestra tienda";
   if (e.entrega === "Delivery Cochabamba") return `Envío a domicilio${e.direccion ? `: ${e.direccion}` : ""}`;
   return `Envío a ${e.destino || "otra ciudad"}${e.transportista ? ` por ${e.transportista}` : ""}`;
 };

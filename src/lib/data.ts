@@ -22,7 +22,7 @@ async function leerTodo(tabla: string, orden = "creado_en") {
 export const DB_VACIA = {
   users: [], providers: [], lots: [], products: [], clients: [], reservations: [], sales: [], payments: [], qrs: [], comprobantes: [],
   expenses: [], otherIncome: [], events: [], audit: [],
-  config: { canales: [], metodos: [], destinos: [], vigenciaHoras: 48, diasBajaRotacion: 30, whatsapp: "", paqueteria: "", paqueterias: [] },
+  config: { canales: [], metodos: [], destinos: [], vigenciaHoras: 48, diasBajaRotacion: 30, whatsapp: "", paqueteria: "", paqueterias: [], recojoTienda: null },
 };
 
 export async function cargarTodo(esAdmin: boolean) {
@@ -93,6 +93,7 @@ export async function cargarTodo(esAdmin: boolean) {
       canales: c.canales || [], metodos: c.metodos || [], destinos: c.destinos || [],
       vigenciaHoras: c.vigencia_horas || 48, diasBajaRotacion: c.dias_baja_rotacion || 30,
       whatsapp: c.whatsapp || "", paqueteria: c.paqueteria_cbba || "", paqueterias: Array.isArray(c.paqueterias) ? c.paqueterias : [],
+      recojoTienda: c.recojo_tienda && typeof c.recojo_tienda === "object" ? c.recojo_tienda : null,
     },
   };
 }
@@ -469,6 +470,7 @@ export function crearAcciones({ db, me, recargar, toast }) {
       if (cfg.whatsapp !== undefined) fila.whatsapp = String(cfg.whatsapp).replace(/[^0-9+]/g, "");
       if (cfg.paqueteria !== undefined) fila.paqueteria_cbba = String(cfg.paqueteria).trim().slice(0, 300);
       if (cfg.paqueterias !== undefined) fila.paqueterias = cfg.paqueterias;
+      if (cfg.recojoTienda !== undefined) fila.recojo_tienda = cfg.recojoTienda;
       const { error } = await supabase.from("configuracion").update(fila).eq("id", 1);
       if (error) return fallo(error);
       toast("Configuración guardada."); await recargar(); return true;

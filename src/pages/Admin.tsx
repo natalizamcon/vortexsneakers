@@ -3,7 +3,8 @@ import { LayoutDashboard, Package, Truck, Users, ShoppingBag, Wallet, BarChart3,
 import { AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from "recharts";
 import { C, pad2, isoLocal, NOW, TODAY, tick, addDays, diffDays, bs, bs0, fdate, sum, ftime, COLORS, ESTADOS_PEDIDO, DEPARTAMENTOS, TIPOS_EVENTO, RECORDATORIOS, MESES, DIAS, DIAS_LARGO, evDate, fechaLarga, recLabel, agendaEvents, reminderState, TIPOS_ENTREGA, GASTO_CATS, saleTotal, saleCost, paidOf, payState, lotTotal, pCost, computeMetrics, MARCAS, colorHex, ROLES, ACCESO, permisos, exportarCSV } from "../lib/utils";
 import { Isotipo, Logo, Sneaker, Btn, PILL, Pill, Panel, Field, inputCls, Input, Select, Modal, Stat, PageHead, MRow, Table, Td, Note, ProductPhoto, useBusy, Spinner, PasswordInput } from "../components/ui";
-import { MapaPaqueteria, PAQUETERIA_INICIAL, coordsDeEnlace } from "../components/mapa";
+import { MapaPaqueteria, PAQUETERIA_INICIAL, RECOJO_TIENDA_INICIAL, coordsDeEnlace } from "../components/mapa";
+import { VERSION } from "../version";
 
 export function Activity({ db, userName }) {
   const [u, setU] = useState("todos");
@@ -36,7 +37,8 @@ export function ConfigPage({ db, actions }) {
   const cfg = db.config;
   return (
     <div>
-      <PageHead title="Configuración" route="/configuracion" desc="Listas y reglas que el sistema usa en todos los módulos." />
+      <PageHead title="Configuración" route="/configuracion" desc={`Listas y reglas que el sistema usa en todos los módulos. Versión de la app: ${VERSION}`} />
+      <div className="mb-4"><TiendaConfig cfg={cfg} actions={actions} /></div>
       <div className="grid lg:grid-cols-2 gap-4">
         <Panel title="Canales de venta">
           <div className="flex flex-wrap gap-2 mb-3">{cfg.canales.map((c) => <Chip key={c} tone="Activa" onRemove={() => { if (confirm(`¿Quitar “${c}”?`)) actions.setConfig({ canales: cfg.canales.filter((x) => x !== c) }); }}>{c}</Chip>)}</div>
@@ -56,7 +58,6 @@ export function ConfigPage({ db, actions }) {
             <Field label="Baja rotación desde"><Select value={cfg.diasBajaRotacion} onChange={(e) => actions.setConfig({ diasBajaRotacion: Number(e.target.value) })} options={[15, 30, 45, 60].map((d) => ({ value: d, label: `${d} días` }))} /></Field>
           </div>
         </Panel>
-        <TiendaConfig cfg={cfg} actions={actions} />
         <Panel title="Identidad visual">
           <div className="flex gap-3">{[["Turquesa", C.teal], ["Lila", C.lila], ["Blanco", "#ffffff"], ["Gris", C.gray], ["Tinta", C.ink]].map(([n, h]) => <div key={n} className="text-center"><div className="w-12 h-12 rounded-xl border border-slate-200" style={{ background: h }} /><div className="text-xs text-slate-500 mt-1">{n}</div></div>)}</div>
         </Panel>
@@ -183,64 +184,159 @@ export function MyPasswordModal({ onClose, actions }) {
   );
 }
 
-// Datos que ven los clientes de la tienda en línea
+// Datos que ven los clientes de la tienda en línea: WhatsApp y las 3 formas de recibir el pedido
+const redondear = (n) => Math.round(n * 1e6) / 1e6;
+const tienePunto = (x) => x && x.lat != null && x.lng != null && x.lat !== "" && x.lng !== "";
+
+/** Interruptor grande y claro (sí / no) */
+function Interruptor({ on, onChange, label }) {
+  return (
+    <button type="button" role="switch" aria-checked={!!on} onClick={() => onChange(!on)} className="inline-flex items-center gap-2 text-sm font-medium text-slate-700">
+      <span className={`relative w-10 h-6 rounded-full transition-colors ${on ? "bg-cyan-500" : "bg-slate-300"}`}>
+        <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${on ? "left-[18px]" : "left-0.5"}`} />
+      </span>
+      {label}
+    </button>
+  );
+}
+
+/** Ubicación en el mapa: enlace de Google Maps o "estoy aquí" */
+function CamposMapa({ x, onCambio, ubicando, onUbicar, queEs }) {
+  return (
+    <div className="space-y-2">
+      <Field label="Ubicación en Google Maps (opcional)" hint="En Google Maps busca el lugar → Compartir → Copiar enlace, y pégalo aquí.">
+        <Input value={x.mapa || ""} placeholder="https://maps.app.goo.gl/…" onChange={(e) => onCambio("mapa", e.target.value)} />
+      </Field>
+      <div className="flex flex-wrap items-center gap-2">
+        <Btn size="sm" variant="outline" disabled={ubicando} onClick={onUbicar}>{ubicando ? <Spinner /> : <MapPin size={14} />} Estoy en {queEs}: usar mi ubicación</Btn>
+        {tienePunto(x) && <span className="text-xs text-slate-500">Punto guardado <button className="underline" onClick={() => { onCambio("lat", null); onCambio("lng", null); }}>quitar</button></span>}
+      </div>
+    </div>
+  );
+}
+
+/** Cabecera de cada forma de entrega */
+function Forma({ n, icon: I, titulo, desc, derecha = null, children }) {
+  return (
+    <section className="rounded-xl border border-slate-200 overflow-hidden">
+      <div className="flex items-start gap-3 px-3 sm:px-4 py-3 bg-slate-50 border-b border-slate-200">
+        <span className="w-8 h-8 rounded-lg bg-white border border-slate-200 grid place-items-center text-purple-700 shrink-0"><I size={17} /></span>
+        <div className="flex-1 min-w-0">
+          <div className="text-sm font-semibold text-slate-900"><span className="text-slate-400 mr-1">{n}.</span>{titulo}</div>
+          <p className="text-xs text-slate-500">{desc}</p>
+        </div>
+        {derecha}
+      </div>
+      <div className="p-3 sm:p-4 space-y-3">{children}</div>
+    </section>
+  );
+}
+
 function TiendaConfig({ cfg, actions }) {
   const [wa, setWa] = useState(cfg.whatsapp || "");
   const inicial = () => (cfg.paqueterias && cfg.paqueterias.length ? cfg.paqueterias : [PAQUETERIA_INICIAL]).map((x) => ({ ...x }));
   const [paqs, setPaqs] = useState(inicial);
+  const [tienda, setTienda] = useState(() => ({ ...RECOJO_TIENDA_INICIAL, ...(cfg.recojoTienda || {}) }));
+  const [abierta, setAbierta] = useState(""); // paquetería que se está editando
   const [ubicando, setUbicando] = useState("");
-  const original = JSON.stringify(cfg.paqueterias || []);
-  const cambios = wa !== (cfg.whatsapp || "") || JSON.stringify(paqs) !== original;
-  const cambiar = (id, campo, v) => setPaqs((a) => a.map((x) => {
-    if (x.id !== id) return x;
+  const [busy, run] = useBusy();
+  const cambios = wa !== (cfg.whatsapp || "") || JSON.stringify(paqs) !== JSON.stringify(cfg.paqueterias || [])
+    || JSON.stringify(tienda) !== JSON.stringify({ ...RECOJO_TIENDA_INICIAL, ...(cfg.recojoTienda || {}) });
+
+  // Si pegan un enlace de Google Maps con coordenadas, se usan para el mapa
+  const conCampo = (x, campo, v) => {
     const n = { ...x, [campo]: v };
-    // Si pegan un enlace de Google Maps con coordenadas, se usan para el mapa
     if (campo === "mapa") { const c = coordsDeEnlace(v); if (c) { n.lat = c.lat; n.lng = c.lng; } }
     return n;
-  }));
-  const agregar = () => setPaqs((a) => [...a, { id: `paq-${Date.now()}`, nombre: "", direccion: "", mapa: "", lat: null, lng: null, activa: true }]);
+  };
+  const cambiar = (id, campo, v) => setPaqs((a) => a.map((x) => (x.id === id ? conCampo(x, campo, v) : x)));
+  const cambiarTienda = (campo, v) => setTienda((t) => conCampo(t, campo, v));
+  const agregar = () => { const id = `paq-${Date.now()}`; setPaqs((a) => [...a, { id, nombre: "", direccion: "", mapa: "", lat: null, lng: null, activa: true }]); setAbierta(id); };
   const quitar = (id) => { if (confirm("¿Quitar esta paquetería de la lista?")) setPaqs((a) => a.filter((x) => x.id !== id)); };
-  const miUbicacion = (id) => {
+  const ubicar = (clave, poner) => {
     if (!navigator.geolocation) { alert("Este equipo no permite saber la ubicación."); return; }
-    setUbicando(id);
+    setUbicando(clave);
     navigator.geolocation.getCurrentPosition(
-      (pos) => { setUbicando(""); setPaqs((a) => a.map((x) => (x.id === id ? { ...x, lat: Math.round(pos.coords.latitude * 1e6) / 1e6, lng: Math.round(pos.coords.longitude * 1e6) / 1e6 } : x))); },
+      (pos) => { setUbicando(""); poner(redondear(pos.coords.latitude), redondear(pos.coords.longitude)); },
       () => { setUbicando(""); alert("No se pudo obtener la ubicación. Revisa que la app tenga permiso de ubicación."); },
       { enableHighAccuracy: true, timeout: 15000 });
   };
-  const listas = paqs.filter((x) => x.nombre.trim());
-  const guardar = () => actions.setConfig({ whatsapp: wa, paqueterias: listas.map((x) => ({ ...x, nombre: x.nombre.trim().slice(0, 60), direccion: String(x.direccion || "").trim().slice(0, 150), mapa: String(x.mapa || "").trim().slice(0, 500) })) });
+  const recorta = (v, n) => String(v || "").trim().slice(0, n);
+  const faltaTienda = tienda.activa && !String(tienda.direccion || "").trim() ? "Escribe la dirección exacta de tu tienda para poder mostrarla." : "";
+  const guardar = () => run(async () => {
+    if (faltaTienda) { alert(faltaTienda); return; }
+    await actions.setConfig({
+      whatsapp: wa,
+      paqueterias: paqs.filter((x) => x.nombre.trim()).map((x) => ({ ...x, nombre: recorta(x.nombre, 60), direccion: recorta(x.direccion, 150), mapa: recorta(x.mapa, 500) })),
+      recojoTienda: { ...tienda, nombre: recorta(tienda.nombre, 60) || "Recojo en tienda", zona: recorta(tienda.zona, 80), direccion: recorta(tienda.direccion, 150), mapa: recorta(tienda.mapa, 500), indicaciones: recorta(tienda.indicaciones, 200), activa: !!tienda.activa },
+    });
+  });
+  const activas = paqs.filter((x) => x.activa !== false && x.nombre.trim()).length;
+
   return (
-    <Panel title="Tienda en línea" sub="Lo ven los clientes al comprar y en sus pedidos">
+    <Panel title="Tienda en línea: contacto y formas de entrega" sub="Esto es lo que ven tus clientes al comprar y en sus pedidos">
       <div className="space-y-4">
         <Field label="WhatsApp de contacto" hint="Aparece al comprar y en los pedidos de los clientes."><Input type="tel" inputMode="tel" placeholder="Ej.: 71234567" value={wa} onChange={(e) => setWa(e.target.value)} /></Field>
-        <div>
-          <div className="text-sm font-semibold text-slate-800">Paqueterías en Cochabamba</div>
-          <p className="text-xs text-slate-500 mt-0.5">Donde el cliente recoge su pedido. Si hay más de una “En la tienda”, el cliente elige cuál.</p>
+
+        <div className="grid lg:grid-cols-2 gap-4 items-start">
+          {/* 1. Paqueterías */}
+          <Forma n={1} icon={Package} titulo="Recoger en paquetería" desc={`En Cochabamba. ${activas === 1 ? "1 paquetería visible" : `${activas} paqueterías visibles`} en la tienda.`}>
+            {paqs.map((x) => {
+              const editando = abierta === x.id || !x.nombre.trim();
+              return (
+                <div key={x.id} className={`rounded-lg border ${x.activa !== false ? "border-slate-200" : "border-dashed border-slate-300 bg-slate-50"}`}>
+                  <div className="flex items-start gap-2 p-2.5">
+                    <MapPin size={16} className={`mt-0.5 shrink-0 ${x.activa !== false ? "text-purple-700" : "text-slate-400"}`} />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 truncate">{x.nombre || "Nueva paquetería"}</div>
+                      <div className="text-xs text-slate-500 truncate">{x.direccion || "Sin dirección"}{tienePunto(x) || x.mapa ? " · con mapa" : ""}</div>
+                      {x.activa === false && <div className="text-xs text-amber-700">Oculta en la tienda</div>}
+                    </div>
+                    <button className="text-xs font-semibold text-purple-700 px-2 py-1 rounded hover:bg-purple-50 shrink-0" onClick={() => setAbierta(editando && x.nombre.trim() ? "" : x.id)}>{editando && x.nombre.trim() ? "Listo" : <><Pencil size={12} className="inline -mt-0.5" /> Editar</>}</button>
+                  </div>
+                  {editando && (
+                    <div className="border-t border-slate-100 p-2.5 space-y-2.5">
+                      <Field label="Nombre"><Input value={x.nombre} maxLength={60} placeholder="Ej.: MARKET B" onChange={(e) => cambiar(x.id, "nombre", e.target.value)} /></Field>
+                      <Field label="Dirección (en palabras)"><Input value={x.direccion || ""} maxLength={150} placeholder="Ej.: Av. Heroínas entre Ayacucho y Junín" onChange={(e) => cambiar(x.id, "direccion", e.target.value)} /></Field>
+                      <CamposMapa x={x} queEs="la paquetería" ubicando={ubicando === x.id} onCambio={(c, v) => cambiar(x.id, c, v)}
+                        onUbicar={() => ubicar(x.id, (lat, lng) => setPaqs((a) => a.map((y) => (y.id === x.id ? { ...y, lat, lng } : y))))} />
+                      {(x.nombre || x.direccion) && <MapaPaqueteria p={x} alto={150} />}
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <Interruptor on={x.activa !== false} onChange={(v) => cambiar(x.id, "activa", v)} label="Mostrar en la tienda" />
+                        <button className="text-xs font-semibold text-rose-600 flex items-center gap-1" onClick={() => quitar(x.id)}><Trash2 size={13} /> Quitar</button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            <Btn variant="outline" className="w-full" onClick={agregar}><Plus size={15} /> Agregar paquetería</Btn>
+          </Forma>
+
+          {/* 2. Recojo en la tienda (domicilio) */}
+          <Forma n={2} icon={Building2} titulo="Recoger en nuestra tienda" desc="Tu domicilio. Sin costo de envío."
+            derecha={<Interruptor on={!!tienda.activa} onChange={(v) => cambiarTienda("activa", v)} label={<span className="sr-only sm:not-sr-only">{tienda.activa ? "Visible" : "Oculta"}</span>} />}>
+            {!tienda.activa && <p className="text-xs text-amber-700 bg-amber-50 rounded-lg px-2.5 py-2">Está oculta: los clientes no ven esta opción. Llena los datos y actívala.</p>}
+            <Field label="Nombre que ve el cliente"><Input value={tienda.nombre || ""} maxLength={60} placeholder="Ej.: Recojo en tienda VORTEX" onChange={(e) => cambiarTienda("nombre", e.target.value)} /></Field>
+            <Field label="Zona o referencia (pública)" hint="Lo ve cualquier persona antes de comprar. Ej.: Zona Sarco, cerca de la plaza."><Input value={tienda.zona || ""} maxLength={80} placeholder="Ej.: Zona Sarco" onChange={(e) => cambiarTienda("zona", e.target.value)} /></Field>
+            <Field label="Dirección exacta (privada)" hint="Solo la ve el cliente después de pagar su pedido."><Input value={tienda.direccion || ""} maxLength={150} placeholder="Calle, número y referencia" onChange={(e) => cambiarTienda("direccion", e.target.value)} /></Field>
+            <Field label="Indicaciones para recoger"><Input value={tienda.indicaciones || ""} maxLength={200} placeholder="Ej.: De lunes a sábado, de 15:00 a 19:00. Avísanos antes por WhatsApp." onChange={(e) => cambiarTienda("indicaciones", e.target.value)} /></Field>
+            <CamposMapa x={tienda} queEs="la tienda" ubicando={ubicando === "tienda"} onCambio={cambiarTienda}
+              onUbicar={() => ubicar("tienda", (lat, lng) => setTienda((t) => ({ ...t, lat, lng })))} />
+            {(tienda.direccion || tienePunto(tienda)) && <MapaPaqueteria p={{ ...tienda, esTienda: true }} alto={150} />}
+            {faltaTienda && <p className="text-xs text-rose-600">{faltaTienda}</p>}
+          </Forma>
         </div>
-        {paqs.map((x) => (
-          <div key={x.id} className={`rounded-xl border p-3 space-y-2.5 ${x.activa ? "border-slate-200" : "border-dashed border-slate-300 opacity-75"}`}>
-            <div className="grid sm:grid-cols-2 gap-2">
-              <Field label="Nombre"><Input value={x.nombre} maxLength={60} placeholder="Ej.: MARKET B" onChange={(e) => cambiar(x.id, "nombre", e.target.value)} /></Field>
-              <Field label="Dirección"><Input value={x.direccion || ""} maxLength={150} placeholder="Ej.: Av. Heroínas, Cochabamba" onChange={(e) => cambiar(x.id, "direccion", e.target.value)} /></Field>
-            </div>
-            <Field label="Enlace de Google Maps (opcional)" hint="En Google Maps busca el lugar → Compartir → Copiar enlace, y pégalo aquí. El botón “Abrir en Maps” llevará a ese lugar.">
-              <Input value={x.mapa || ""} placeholder="https://maps.app.goo.gl/…" onChange={(e) => cambiar(x.id, "mapa", e.target.value)} />
-            </Field>
-            <div className="flex flex-wrap items-center gap-2">
-              <Btn size="sm" variant="outline" disabled={ubicando === x.id} onClick={() => miUbicacion(x.id)}>{ubicando === x.id ? <Spinner /> : <MapPin size={14} />} Usar mi ubicación actual</Btn>
-              {x.lat != null && x.lng != null && x.lat !== "" && <span className="text-xs text-slate-500">Punto en el mapa: {x.lat}, {x.lng} <button className="underline" onClick={() => setPaqs((a) => a.map((y) => (y.id === x.id ? { ...y, lat: null, lng: null } : y)))}>quitar</button></span>}
-            </div>
-            <p className="text-xs text-slate-500">“Usar mi ubicación actual” sirve si estás parado en la paquetería. Si no hay punto ni enlace, el mapa busca por el nombre y la dirección.</p>
-            {(x.nombre || x.direccion) && <MapaPaqueteria p={x} alto={160} />}
-            <div className="flex items-center justify-between gap-2">
-              <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" className="w-4 h-4 accent-purple-700" checked={x.activa !== false} onChange={(e) => cambiar(x.id, "activa", e.target.checked)} /> En la tienda</label>
-              <button className="text-xs font-semibold text-rose-600 flex items-center gap-1" onClick={() => quitar(x.id)}><Trash2 size={13} /> Quitar</button>
-            </div>
-          </div>
-        ))}
-        <Btn variant="outline" className="w-full" onClick={agregar}><Plus size={15} /> Agregar otra paquetería</Btn>
-        <div className="flex justify-end"><Btn disabled={!cambios} onClick={guardar}>Guardar</Btn></div>
+
+        {/* 3. Encomienda */}
+        <Forma n={3} icon={Truck} titulo="Envío a otro departamento" desc="Por encomienda. El cliente paga el envío al recoger en su ciudad.">
+          <p className="text-xs text-slate-600">Siempre está disponible. Los lugares a los que envías se eligen en <b>Destinos de encomienda</b>, más abajo.</p>
+        </Forma>
+
+        <div className={`sticky bottom-2 z-10 flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 ${cambios ? "bg-slate-900 text-white shadow-lg" : "bg-slate-50 text-slate-500"}`}>
+          <span className="text-sm">{cambios ? "Tienes cambios sin guardar" : "Todo guardado"}</span>
+          <Btn variant={cambios ? "lila" : "outline"} disabled={!cambios || busy} onClick={guardar}>{busy ? <Spinner /> : <CheckCircle2 size={15} />} Guardar</Btn>
+        </div>
       </div>
     </Panel>
   );

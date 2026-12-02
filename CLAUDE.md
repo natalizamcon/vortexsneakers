@@ -1,0 +1,46 @@
+# VORTEX SNEAKERS — guía para Claude
+
+Sistema de gestión y tienda en línea de VORTEX SNEAKERS (tenis usados, Cochabamba, Bolivia).
+Dueños: dos socios (administradores). Roles: admin, vendedor, inventario. Clientes de la tienda: cuentas aparte.
+
+## Cómo hablar con la dueña
+- Siempre en **español**, con palabras simples, sin jerga técnica.
+- Al terminar: decir qué cambió y los pasos exactos para actualizar (Supabase si hay SQL, y `git add . / git commit / git push`).
+- Netlify cobra créditos por cada publicación: **juntar varios cambios** y pedir un solo `git push`.
+
+## Tecnología (no cambiar)
+- React + TypeScript + Vite + Tailwind. Iconos: lucide-react 0.383. Gráficos: recharts.
+- Supabase (base de datos + Auth + Storage). Hosting: Netlify (`netlify.toml` redirige todo a `index.html`).
+- Conexión en `src/config.ts` (URL y Publishable Key). **No subir ni sobrescribir ese archivo.**
+
+## Reglas de seguridad y de Supabase (obligatorias)
+- **Nunca** usar la service_role key en la app. Todo funciona con la Publishable Key + RLS.
+- **No** usar Edge Functions, funciones serverless, la CLI de Supabase ni el Table Editor.
+- Todo cambio de base de datos va en **un script SQL que la dueña pega una sola vez** en el SQL Editor.
+  - Los scripts son **acumulativos e idempotentes** (se pueden correr varias veces): `create table if not exists`, `add column if not exists`, `create or replace function`, `drop policy if exists`…
+  - Si cambia el tipo que devuelve una función, hacer `drop function if exists` antes.
+  - Al final: `notify pgrst, 'reload schema';` y un `select` que muestre ✅ / ❌ en lenguaje simple.
+  - El script completo está en `supabase/01_base_de_datos.sql` (instalación nueva). Cada actualización nueva se agrega también al final de ese archivo (antes de “Avisar a Supabase…”), y se crea un archivo `supabase/NN_actualizacion_*.sql` acumulado que reemplaza al anterior.
+- Las acciones importantes son funciones `security definer` que validan el rol con `public._exigir(array[...])` y registran en auditoría con `public._audit(...)`.
+- Cambios de estado de productos solo dentro de funciones con `set_config('vortex.interno','si', true)`.
+- Los clientes de la tienda **no** tienen fila en `perfiles` y **no** pueden leer tablas internas; usan solo funciones públicas (`catalogo_publico`, `cliente_*`, `tienda_config`).
+- Storage: carpeta pública `productos` (fotos, videos, QR en `qr/`), carpeta privada `comprobantes`. Los archivos no se pueden borrar con SQL: la app los borra (o se anotan en `archivos_por_borrar`).
+
+## Estructura
+- `src/App.tsx`: sesión (tienda / sistema / sin acceso), menú, ventanas (`modal.type`).
+- `src/lib/data.ts`: carga de datos (`cargarTodo`) y todas las acciones (`crearAcciones`).
+- `src/lib/utils.ts`: cálculos (métricas, ganancias, regalos), formatos, constantes.
+- `src/pages/`: Dashboard, Inventory, Lots, Sales (reservas, ventas, pedidos), Clients, Finance, Admin (config, usuarios), Tienda (pública), Qr, Pagos (comprobantes).
+- `src/components/`: ui (Modal, Btn…), photos, recorte, videos, carrusel, mapa, search.
+- `src/lib/atras.ts`: botón atrás del celular. `src/lib/bloqueo.ts`: la página no se mueve con ventanas abiertas.
+
+## Reglas de negocio clave
+- Cada par es único (código V001…). Fardos/lotes con costo; ganancia líquida = ventas − costo (los regalos solo descuentan su costo).
+- Tienda: sin reservas, **se lo lleva quien pague primero** (el par se aparta al subir el comprobante). Pago con QR + comprobante; el personal aprueba o rechaza (rechazo = pares vuelven al catálogo; al aprobar se registra la venta y se borra el comprobante).
+- Tres formas de entrega en la tienda (`modo`): `cochabamba` = recoger en paquetería (lista configurable, ej. MARKET B, Av. Heroínas entre Ayacucho y Junín), `tienda` = recoger en nuestra tienda/domicilio (`configuracion.recojo_tienda`; la dirección exacta solo la ve el cliente que ya pagó; CI opcional; la venta queda como "Recojo en punto"), `envio` = encomienda a otro departamento. No hay envíos al extranjero.
+- WhatsApp de contacto: 62035357. Textos de la tienda cortos.
+
+## Antes de entregar
+- Revisar que compile: `npx tsc --noEmit` y `npm run build`.
+- Probar en tamaño celular (iPhone) además de computadora.
+- Actualizar `LEEME_PRIMERO.md` con lo nuevo, en lenguaje simple.
