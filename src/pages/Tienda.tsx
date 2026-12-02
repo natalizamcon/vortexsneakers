@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   ShoppingBag, Search, X, ZoomIn, Check, Plus, Trash2, Store, Truck, Package, Clock, LogOut, User,
-  CheckCircle2, AlertTriangle, ChevronRight, MapPin, Ruler, RefreshCw, QrCode, Download, Eye, ArrowLeft, Upload, Camera, FileText, Play,
+  CheckCircle2, AlertTriangle, ChevronRight, ChevronLeft, MapPin, Ruler, RefreshCw, QrCode, Download, Eye, ArrowLeft, Upload, Camera, FileText, Play,
 } from "lucide-react";
 import { supabase, fotoUrl, mensajeError, comprimirImagen, BUCKET_COMPROBANTES } from "../lib/supabase";
 import { bs0, fcm, colorHex, norm, ftime, fdate, DEPARTAMENTOS } from "../lib/utils";
@@ -352,6 +352,39 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
   );
 }
 
+/** Foto grande del detalle: entera (sin recortar) y quieta. Se cambia con flechas, miniaturas o pasando el dedo. */
+function FotoFija({ fotos, i, setI, alt, onTap, vacio }) {
+  const n = fotos.length;
+  const toque = useRef(null);
+  if (!n) return <div className="relative aspect-square rounded-xl overflow-hidden vx-photo">{vacio}</div>;
+  const actual = Math.min(i, n - 1);
+  const ir = (d) => setI((actual + d + n) % n);
+  const inicio = (e) => { const t = e.touches[0]; toque.current = { x: t.clientX, y: t.clientY, movio: false }; };
+  const fin = (e) => {
+    const a = toque.current; toque.current = null;
+    if (!a) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - a.x, dy = t.clientY - a.y;
+    // Deslizar de lado = otra foto; tocar sin mover = ampliar
+    if (n > 1 && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) { e.preventDefault(); ir(dx < 0 ? 1 : -1); }
+  };
+  return (
+    <div className="relative aspect-square rounded-xl overflow-hidden vx-photo select-none" style={{ touchAction: "pan-y" }} onTouchStart={inicio} onTouchEnd={fin}>
+      <button type="button" onClick={onTap} className="absolute inset-0 w-full h-full" aria-label={`Ampliar foto ${actual + 1} de ${n} de ${alt}`}>
+        <img key={fotos[actual].url} src={fotos[actual].url} alt={alt} draggable={false} className="w-full h-full object-contain pointer-events-none" />
+      </button>
+      <span className="absolute top-2 right-2 pointer-events-none flex items-center gap-1 text-xs font-semibold bg-white text-slate-800 rounded-md px-2 py-1 shadow"><ZoomIn size={13} /> Toca para ampliar</span>
+      {n > 1 && (
+        <>
+          <button type="button" onClick={() => ir(-1)} className="absolute left-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 shadow grid place-items-center text-slate-800" aria-label="Foto anterior"><ChevronLeft size={20} /></button>
+          <button type="button" onClick={() => ir(1)} className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 shadow grid place-items-center text-slate-800" aria-label="Foto siguiente"><ChevronRight size={20} /></button>
+          <span className="absolute bottom-2 left-1/2 -translate-x-1/2 pointer-events-none rounded-full bg-slate-900/70 text-white text-xs font-semibold px-2.5 py-0.5">{actual + 1} / {n}</span>
+        </>
+      )}
+    </div>
+  );
+}
+
 function DetallePar({ p, entregas, enBolsa, onAlternar, onComprar, onFotos, onClose }) {
   const [i, setI] = useState(0);
   const [video, setVideo] = useState(null);
@@ -359,10 +392,7 @@ function DetallePar({ p, entregas, enBolsa, onAlternar, onComprar, onFotos, onCl
     <Modal wide title={`${p.marca} ${p.modelo}`} onClose={onClose} footer={<><Btn variant="outline" onClick={onAlternar}>{enBolsa ? <><Trash2 size={15} /> Quitar del carrito</> : <><Plus size={15} /> Añadir al carrito</>}</Btn><Btn onClick={onComprar}><ShoppingBag size={15} /> Lo compro</Btn></>}>
       <div className="grid sm:grid-cols-2 gap-4">
         <div>
-          <div className="relative aspect-square rounded-xl overflow-hidden vx-photo">
-            <Carrusel fotos={p.photos} alt={`${p.marca} ${p.modelo}`} fit="contain" indice={i} onIndice={setI} onTap={(n) => onFotos(n)} vacio={<ProductPhoto p={p} />} />
-            {p.photos[i] && <span className="absolute top-2 right-2 pointer-events-none flex items-center gap-1 text-xs font-semibold bg-white text-slate-800 rounded-md px-2 py-1 shadow"><ZoomIn size={13} /> Toca para ampliar</span>}
-          </div>
+          <FotoFija fotos={p.photos} i={i} setI={setI} alt={`${p.marca} ${p.modelo}`} onTap={() => onFotos(i)} vacio={<ProductPhoto p={p} />} />
           {(p.photos.length > 1 || p.videos.length > 0) && (
             <div className="flex gap-2 mt-2 overflow-x-auto vx-noscroll">
               {p.videos.map((v) => <VideoThumb key={v.id} v={v} onClick={() => setVideo(v)} className="w-20 h-14 shrink-0 rounded-lg" />)}

@@ -231,3 +231,4 @@ Primero pega en Supabase el archivo `supabase/17_actualizacion_registro_facil.sq
 - **Botón del carrito con palabras.** Cada tarjeta tiene **Lo compro** y debajo **Añadir al carrito**. Al tocarlo, la foto del tenis **vuela hasta la bolsa de arriba**, la bolsa “late” y aparece el aviso “Listo, está en tu carrito”. El botón cambia a **✓ En tu carrito** (si lo tocas otra vez, se quita).
 - **Registro en 3 datos:** nombre, correo y contraseña. Sin celular ni ciudad. La pestaña **Soy nuevo** sale primero.
 - El cliente puede agregar su **celular (opcional)** en **Mi cuenta**. Los clientes que no lo pongan no tendrán botón de WhatsApp en el sistema: los ves por su correo.
+- **Foto del detalle fija:** al abrir un tenis, la foto grande se ve **entera y quieta** (ya no queda a medio deslizar). Para ver las otras fotos: flechas a los lados, pasar el dedo o tocar las miniaturas. Abajo dice qué foto es (ej.: 2 / 5). Tocar la foto la amplía.
