@@ -23,6 +23,18 @@ function Encendido({ on, onClick, disabled = false, label }) {
   );
 }
 
+/** Cuadro de monto: muestra el valor automático y, si escribes otro, queda el tuyo. Vacío = automático */
+function Monto({ auto, propio, onCambio, label, disabled = false, entero = false, className = "" }) {
+  const [txt, setTxt] = useState(null); // solo mientras se escribe
+  const cambiar = (t) => { setTxt(t); const n = aNumero(t); const v = n && n > 0 ? (entero ? Math.max(1, Math.round(n)) : Math.round(n * 100) / 100) : null; onCambio(v === auto ? null : v); };
+  return <input inputMode="decimal" value={txt ?? String(propio ?? auto ?? "").replace(".", ",")} disabled={disabled} aria-label={label} placeholder="Bs"
+    onFocus={(e) => { setTxt(e.target.value); e.target.select(); }} onBlur={() => setTxt(null)} onChange={(e) => cambiar(e.target.value)}
+    className={`h-10 rounded-lg border px-2 text-right text-base vx-num disabled:opacity-50 focus:outline-none focus:border-cyan-500 ${propio != null ? "border-purple-700 bg-purple-50 font-bold" : "border-slate-300 bg-white"} ${className}`} />;
+}
+const Volver = ({ onClick, label }) => <button type="button" onClick={onClick} className="w-8 h-8 shrink-0 rounded-lg bg-slate-100 grid place-items-center text-slate-600" aria-label={label} title={label}><RotateCcw size={14} /></button>;
+/** Antes de guardar: avisa si algún precio puesto a mano queda por debajo de lo que cuesta */
+const aceptaPerdida = (filas) => { const m = filas.filter((f) => f.gana != null && f.gana < 0); return !m.length || confirm(`Vas a vender a menos de lo que cuesta: ${m.slice(0, 5).map((f) => f.nombre).join(", ")}${m.length > 5 ? ` y ${m.length - 5} más` : ""}. ¿Guardar igual?`); };
+
 /** Zona para elegir o arrastrar archivos */
 function Zona({ onFiles, accept, multiple = false, children, disabled = false }) {
   const [encima, setEncima] = useState(false);
@@ -41,7 +53,7 @@ export function Proveedor({ db, actions, toast, setModal }) {
   const inicial = { margen: String(cfg.tecMargen), redondeo: cfg.tecRedondeo, dias: String(cfg.tecDias) };
   const [gen, setGen] = useState(inicial);
   const [archivo, setArchivo] = useState(null); // { nombre, filas, titulos, columnas }
-  const [edits, setEdits] = useState({}); // por código del proveedor: { margen, enTienda, subcategoria }
+  const [edits, setEdits] = useState({}); // por código del proveedor: { costo, margen, precioFijo, enTienda, subcategoria }
   const [filtro, setFiltro] = useState("todos");
   const [q, setQ] = useState("");
   const [tope, setTope] = useState(60);
@@ -58,10 +70,13 @@ export function Proveedor({ db, actions, toast, setModal }) {
     const e: any = edits[f.clave] || {};
     const margen = e.margen !== undefined ? enRango(e.margen, 0, 500) : f.margen;
     const enTienda = e.enTienda ?? f.enTienda;
-    const precio = f.costo == null ? null : precioVenta(f.costo, margen ?? margenGen, gen.redondeo);
+    const costo = e.costo ?? f.costo;
+    const auto = costo == null ? null : precioVenta(costo, margen ?? margenGen, gen.redondeo);
+    const precioFijo = e.precioFijo !== undefined ? e.precioFijo : f.precioFijo;
+    const precio = costo == null ? null : precioFijo ?? auto;
     // Los productos nuevos agotados o sin precio no se guardan
-    const guardable = f.costo != null && (!!f.id || !f.agotado);
-    return { ...f, margen, margenTxt: e.margen !== undefined ? e.margen : f.margen == null ? "" : String(f.margen), enTienda, subcategoria: e.subcategoria ?? f.subcategoria, precio, gana: precio == null ? null : precio - f.costo, guardable, visible: guardable && enTienda && !f.agotado };
+    const guardable = costo != null && (!!f.id || !f.agotado);
+    return { ...f, costo, costoLista: f.costo, costoPropio: e.costo ?? null, auto, precioFijo, margen, margenTxt: e.margen !== undefined ? e.margen : f.margen == null ? "" : String(f.margen), enTienda, subcategoria: e.subcategoria ?? f.subcategoria, precio, gana: precio == null ? null : precio - costo, guardable, visible: guardable && enTienda && !f.agotado };
   }), [leido, db.tec, subs, edits, margenGen, gen.redondeo]);
 
   const cuenta = (k) => filas.filter((f) => f.estado === k).length;
@@ -84,6 +99,7 @@ export function Proveedor({ db, actions, toast, setModal }) {
     // Freno: si casi todo sale agotado, lo más probable es que la columna de stock esté mal elegida
     const mios = filas.filter((f) => f.id && f.estado !== "falta"), agotados = mios.filter((f) => f.agotado);
     if (leido && mios.length >= 4 && agotados.length > mios.length / 2 && !confirm(`${agotados.length} de tus ${mios.length} productos quedarían agotados y ocultos. ¿Está bien elegida la columna de stock?`)) return;
+    if (!aceptaPerdida(enviar.filter((f) => f.visible))) return;
     const r = await actions.aplicarProveedor(enviar, { margen: margenGen, redondeo: gen.redondeo, dias: Math.round(enRango(gen.dias, 1, 60) ?? cfg.tecDias) }, setEstado);
     if (!r) return;
     setGen((g) => ({ ...g, margen: String(margenGen), dias: String(Math.round(enRango(g.dias, 1, 60) ?? cfg.tecDias)) }));
@@ -169,7 +185,7 @@ export function Proveedor({ db, actions, toast, setModal }) {
   );
 }
 
-const COLS = "sm:grid-cols-[minmax(0,1fr)_110px_130px_90px_80px_70px]";
+const COLS = "sm:grid-cols-[minmax(0,1fr)_96px_126px_126px_80px_62px]";
 
 function Fila({ f, margenGen, subs, editar, abrirFicha }) {
   const bloqueado = !f.guardable || f.agotado;
@@ -188,17 +204,20 @@ function Fila({ f, margenGen, subs, editar, abrirFicha }) {
           {f.id && !f.nFotos && !f.fotos.length && <span className="text-[11px] text-amber-700">Sin foto</span>}
         </div>
       </div>
-      <div className="vx-num"><L>Proveedor</L>{f.costo == null ? "—" : <>{f.antes != null && f.antes !== f.costo && <span className="text-xs text-slate-500 line-through mr-1">{bs(f.antes)}</span>}{bs(f.costo)}</>}</div>
+      <div className="vx-num"><L>Proveedor</L><Monto auto={f.costoLista} propio={f.costoPropio} disabled={f.agotado && !f.id} label={`Precio del proveedor de ${f.nombre}`} className="w-[88px]" onCambio={(v) => editar(f.clave, { costo: v })} />{f.antes != null && f.costo != null && f.antes !== f.costo && <span className="block text-[11px] text-slate-500 line-through mt-0.5">{bs(f.antes)}</span>}</div>
       <div><L>Margen</L>
         <div className="flex items-center gap-1">
-          <input type="number" min="0" max="500" inputMode="decimal" value={f.margenTxt} placeholder={String(margenGen)} disabled={!f.guardable} onChange={(e) => editar(f.clave, { margen: e.target.value })} aria-label={`Margen de ${f.nombre}`}
+          <input type="number" min="0" max="500" inputMode="decimal" value={f.margenTxt} placeholder={String(margenGen)} disabled={!f.guardable} onChange={(e) => editar(f.clave, { margen: e.target.value, precioFijo: null })} aria-label={`Margen de ${f.nombre}`}
             className={`w-[72px] h-10 rounded-lg border px-2 text-right text-base disabled:opacity-50 focus:outline-none focus:border-cyan-500 ${f.margen != null ? "border-purple-700 bg-purple-50 font-bold" : "border-slate-300"}`} /><span>%</span>
-          {f.margen != null && <button onClick={() => editar(f.clave, { margen: "" })} className="w-8 h-8 rounded-lg bg-slate-100 grid place-items-center text-slate-600" aria-label="Volver al margen general" title="Volver al margen general"><RotateCcw size={14} /></button>}
+          {f.margen != null && <Volver label="Volver al margen general" onClick={() => editar(f.clave, { margen: "" })} />}
         </div>
-        {f.guardable && <span className={`block text-[11px] mt-0.5 ${f.margen != null ? "text-purple-700 font-bold" : "text-slate-500"}`}>{f.margen != null ? "Propio" : "General"}</span>}
+        {f.guardable && <span className={`block text-[11px] mt-0.5 ${f.margen != null ? "text-purple-700 font-bold" : "text-slate-500"}`}>{f.precioFijo != null ? "No se usa" : f.margen != null ? "Propio" : "General"}</span>}
       </div>
-      <div className="vx-num font-bold"><L>Tu precio</L>{f.precio == null ? "—" : bs0(f.precio)}</div>
-      <div className="vx-num font-bold text-green-700"><L>Ganas Bs</L>{f.gana == null ? "—" : `+${bs(f.gana).replace(/,00$/, "")}`}</div>
+      <div><L>Tu precio</L>
+        <div className="flex items-center gap-1"><Monto entero auto={f.auto} propio={f.precioFijo} disabled={!f.guardable} label={`Tu precio de ${f.nombre}`} className="w-[84px] font-bold" onCambio={(v) => editar(f.clave, { precioFijo: v })} />{f.precioFijo != null && <Volver label="Volver al precio automático" onClick={() => editar(f.clave, { precioFijo: null })} />}</div>
+        {f.guardable && <span className={`block text-[11px] mt-0.5 ${f.precioFijo != null ? "text-purple-700 font-bold" : "text-slate-500"}`}>{f.precioFijo == null ? "Automático" : f.antes != null && f.antes !== f.costo ? "A mano: revísalo" : "A mano"}</span>}
+      </div>
+      <div className={`vx-num font-bold ${f.gana < 0 ? "text-rose-600" : "text-green-700"}`}><L>Ganas Bs</L>{f.gana == null ? "—" : `${f.gana < 0 ? "" : "+"}${bs(f.gana).replace(/,00$/, "")}`}</div>
       <div className="col-span-2 sm:col-span-1 flex items-center justify-between"><L>En tienda</L><Encendido on={f.visible} disabled={bloqueado} label={`Mostrar ${f.nombre} en la tienda`} onClick={() => editar(f.clave, { enTienda: !f.enTienda })} /></div>
     </div>
   );
@@ -288,7 +307,7 @@ function LinksModal({ db, actions, toast, onClose, onListo }) {
       return {
         clave: normCodigo(d.codigo), id: p?.id || null, codigo: p?.provCodigo || d.codigo, interno: p?.codigo || "", nombre: p?.marca || d.nombre, descripcion: p?.descripcion || d.descripcion,
         subcategoria: p?.subcategoria || elegirSubcategoria({ subcategoria: "", nombre: d.nombre, descripcion: d.descripcion }, cfg.tecSubcategorias),
-        fotos: d.fotos, nFotos: p?.fotos || 0, margen: p?.margen ?? null, dias: p?.diasEntrega ?? null, enTienda: p?.enTienda ?? true, agotado: false,
+        fotos: d.fotos, nFotos: p?.fotos || 0, margen: p?.margen ?? null, precioFijo: p?.precioFijo ?? null, dias: p?.diasEntrega ?? null, enTienda: p?.enTienda ?? true, agotado: false,
         costoTxt: p ? String(p.provPrecio).replace(".", ",") : "", leido: d.ok,
       };
     }).filter((f, i, a) => !v.some((x) => x.clave === f.clave) && a.findIndex((x) => x.clave === f.clave) === i)]);
@@ -296,13 +315,15 @@ function LinksModal({ db, actions, toast, onClose, onListo }) {
   });
   const cambiar = (clave, c) => setFilas((v) => v.map((f) => (f.clave === clave ? { ...f, ...c } : f)));
   const costoDe = (f) => { const n = aNumero(f.costoTxt); return n && n > 0 ? n : null; };
+  const autoDe = (f) => precioVenta(costoDe(f), f.margen ?? cfg.tecMargen, cfg.tecRedondeo);
   const listas = filas.filter((f) => costoDe(f) && f.nombre.trim());
   const guardar = () => run(async () => {
-    const enviar = listas.map((f) => ({ ...f, costo: costoDe(f), nombre: f.nombre.trim() }));
+    const enviar = listas.map((f) => ({ ...f, costo: costoDe(f), nombre: f.nombre.trim(), gana: (f.precioFijo ?? autoDe(f)) - costoDe(f) }));
+    if (!aceptaPerdida(enviar)) return;
     const r = await actions.aplicarProveedor(enviar, { margen: cfg.tecMargen, redondeo: cfg.tecRedondeo, dias: cfg.tecDias }, setEstado);
     if (!r) return;
     toast(enviar.length === 1 ? "Listo: producto guardado." : `Listo: ${enviar.length} productos guardados.`);
-    onListo({ ...r, link: true, visibles: enviar.filter((f) => f.enTienda).length, ganancia: enviar.reduce((a, f) => a + precioVenta(f.costo, f.margen ?? cfg.tecMargen, cfg.tecRedondeo) - f.costo, 0) });
+    onListo({ ...r, link: true, visibles: enviar.filter((f) => f.enTienda).length, ganancia: enviar.reduce((a, f) => a + f.gana, 0) });
   });
   const cerrar = () => { if (!busy && (!filas.length || confirm("Los productos de esta ventana todavía no se guardaron. ¿Cerrar igual?"))) onClose(); };
   return (
@@ -314,7 +335,7 @@ function LinksModal({ db, actions, toast, onClose, onListo }) {
       {malos.length > 0 && <Note tone="rose">{malos.length === 1 ? "Este link no es" : "Estos links no son"} de un producto de Digicorp: <span className="break-all">{malos.join(", ")}</span></Note>}
       {filas.length > 0 && <Note>Escribe el <b>precio del proveedor</b> que ves con tu cuenta de Digicorp y revisa que haya stock en Cochabamba: el link no trae esos dos datos.</Note>}
       {filas.map((f) => {
-        const costo = costoDe(f), precio = costo ? precioVenta(costo, f.margen ?? cfg.tecMargen, cfg.tecRedondeo) : null;
+        const costo = costoDe(f), auto = costo ? autoDe(f) : null, precio = costo ? f.precioFijo ?? auto : null;
         return (
           <div key={f.clave} className="rounded-xl border border-slate-200 p-3 space-y-3">
             <div className="flex gap-3 items-start">
@@ -327,10 +348,11 @@ function LinksModal({ db, actions, toast, onClose, onListo }) {
               <button disabled={busy} onClick={() => setFilas((v) => v.filter((x) => x.clave !== f.clave))} className="w-9 h-9 grid place-items-center text-slate-400 hover:text-rose-600 shrink-0" aria-label={`Quitar ${f.codigo}`}><X size={16} /></button>
             </div>
             {f.descripcion && <p className="text-xs text-slate-500 line-clamp-2">{f.descripcion}</p>}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 items-end">
-              <Field label="Precio del proveedor (Bs)"><Input inputMode="decimal" value={f.costoTxt} aria-label={`Precio del proveedor de ${f.codigo}`} placeholder="Ej.: 232" onChange={(e) => cambiar(f.clave, { costoTxt: e.target.value })} /></Field>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-end">
+              <Field label="Precio Digicorp (Bs)"><Input inputMode="decimal" value={f.costoTxt} aria-label={`Precio del proveedor de ${f.codigo}`} placeholder="Ej.: 232" onChange={(e) => cambiar(f.clave, { costoTxt: e.target.value })} /></Field>
               <Field label="Subcategoría"><Select value={f.subcategoria} onChange={(e) => cambiar(f.clave, { subcategoria: e.target.value })} options={[{ value: "", label: "— Elige —" }, ...[...new Set<string>([...cfg.tecSubcategorias, f.subcategoria].filter(Boolean))].map((s) => ({ value: s, label: s }))]} /></Field>
-              <div className="col-span-2 sm:col-span-1 rounded-lg bg-slate-900 text-white px-3 py-2 text-sm flex justify-between gap-2"><span>Tu precio <b>{precio ? bs0(precio) : "—"}</b></span>{precio && <span className="text-cyan-300 font-semibold">+{bs0(precio - costo)}</span>}</div>
+              <Field label={f.precioFijo != null ? "Tu precio (a mano)" : "Tu precio (Bs)"}><div className="flex items-center gap-1"><Monto entero auto={auto} propio={f.precioFijo} disabled={!costo} label={`Tu precio de ${f.codigo}`} className="w-full min-w-0 font-bold" onCambio={(v) => cambiar(f.clave, { precioFijo: v })} />{f.precioFijo != null && <Volver label="Volver al precio automático" onClick={() => cambiar(f.clave, { precioFijo: null })} />}</div></Field>
+              <div className={`h-10 flex items-center justify-center rounded-lg bg-slate-900 px-2 text-sm font-semibold ${precio && precio < costo ? "text-rose-300" : "text-cyan-300"}`}>{precio ? `${precio < costo ? "Pierdes" : "Ganas"} ${bs0(Math.abs(precio - costo))}` : "—"}</div>
             </div>
           </div>
         );
@@ -384,19 +406,20 @@ function FotosGrupoModal({ db, actions, onClose }) {
 /** Ficha de un producto de tecnología: datos y fotos */
 export function TecModal({ db, id, actions, onClose }) {
   const p = db.tec.find((x) => x.id === id);
-  const [t, setT] = useState(() => (p ? { codigo: p.provCodigo, nombre: p.marca, descripcion: p.descripcion, subcategoria: p.subcategoria, costo: String(p.provPrecio), margen: p.margen == null ? "" : String(p.margen), dias: p.diasEntrega == null ? "" : String(p.diasEntrega), enTienda: p.enTienda, agotado: p.agotado } : null));
+  const [t, setT] = useState(() => (p ? { codigo: p.provCodigo, nombre: p.marca, descripcion: p.descripcion, subcategoria: p.subcategoria, costo: String(p.provPrecio), margen: p.margen == null ? "" : String(p.margen), precioFijo: p.precioFijo, dias: p.diasEntrega == null ? "" : String(p.diasEntrega), enTienda: p.enTienda, agotado: p.agotado } : null));
   const [busy, run] = useBusy();
   const entrada = useRef(null);
   if (!p || !t) return null;
   const costo = enRango(t.costo, 0, 1e7), margen = enRango(t.margen, 0, 500);
-  const precio = costo ? precioVenta(costo, margen ?? db.config.tecMargen, db.config.tecRedondeo) : 0;
+  const auto = costo ? precioVenta(costo, margen ?? db.config.tecMargen, db.config.tecRedondeo) : null;
+  const precio = costo ? t.precioFijo ?? auto : 0;
   const set = (k) => (e) => setT({ ...t, [k]: e.target.value });
   const portada = (f) => run(async () => { await actions.reorderPhotos(p.id, [f.id, ...p.photos.filter((x) => x.id !== f.id).map((x) => x.id)], true); });
   return (
     <Modal wide title={`${p.codigo} · ${p.marca}`} onClose={onClose} footer={<>
       <Btn variant="danger" className="mr-auto" disabled={busy} onClick={() => run(async () => { if (confirm(`¿Eliminar ${p.marca}? Si ya tuvo pedidos, solo se oculta.`) && await actions.eliminarTec(p)) onClose(); })}><Trash2 size={15} /> Eliminar</Btn>
       <Btn variant="ghost" onClick={onClose}>Cerrar</Btn>
-      <Btn disabled={busy || !t.nombre.trim() || !t.codigo.trim() || !costo} onClick={() => run(async () => { if (await actions.guardarTec(p.id, { ...t, costo, margen, dias: t.dias === "" ? "" : Math.round(enRango(t.dias, 1, 60)) })) onClose(); })}>{busy ? <Spinner /> : null} Guardar</Btn></>}>
+      <Btn disabled={busy || !t.nombre.trim() || !t.codigo.trim() || !costo} onClick={() => run(async () => { if (aceptaPerdida([{ nombre: t.nombre, gana: precio - costo }]) && await actions.guardarTec(p.id, { ...t, costo, margen, dias: t.dias === "" ? "" : Math.round(enRango(t.dias, 1, 60)) })) onClose(); })}>{busy ? <Spinner /> : null} Guardar</Btn></>}>
       <div>
         <div className="text-xs font-semibold text-slate-700 mb-1.5">Fotos ({p.fotos}) · la primera es la portada</div>
         <div className="flex flex-wrap gap-2">
@@ -417,9 +440,9 @@ export function TecModal({ db, id, actions, onClose }) {
         <Field label="Código del proveedor"><Input value={t.codigo} onChange={set("codigo")} /></Field>
         <Field label="Subcategoría"><Select value={t.subcategoria} onChange={set("subcategoria")} options={[{ value: "", label: "— Elige —" }, ...[...new Set([...db.config.tecSubcategorias, p.subcategoria].filter(Boolean))].map((s) => ({ value: s, label: s }))] as any} /></Field>
         <Field label="Precio del proveedor (Bs)"><Input type="number" inputMode="decimal" value={t.costo} onChange={set("costo")} /></Field>
-        <Field label="Margen propio (%)" hint={`Vacío = general (${db.config.tecMargen}%)`}><Input type="number" inputMode="decimal" value={t.margen} placeholder={String(db.config.tecMargen)} onChange={set("margen")} /></Field>
+        <Field label="Margen propio (%)" hint={`Vacío = general (${db.config.tecMargen}%)`}><Input type="number" inputMode="decimal" value={t.margen} placeholder={String(db.config.tecMargen)} onChange={(e) => setT({ ...t, margen: e.target.value, precioFijo: null })} /></Field>
         <Field label="Días de entrega" hint={`Vacío = general (${db.config.tecDias})`}><Input type="number" inputMode="numeric" value={t.dias} placeholder={String(db.config.tecDias)} onChange={set("dias")} /></Field>
-        <div className="rounded-xl bg-slate-900 text-white px-3 py-2"><div className="text-xs text-slate-300">Tu precio</div><div className="vx-num text-lg font-extrabold">{precio ? bs0(precio) : "—"}</div><div className="text-xs text-cyan-300 font-semibold">{precio ? `Ganas ${bs(precio - costo)}` : ""}</div></div>
+        <Field label="Tu precio (Bs)" hint={precio ? `${t.precioFijo != null ? "A mano" : "Automático"} · ${precio < costo ? "Pierdes" : "Ganas"} ${bs(Math.abs(precio - costo))}` : ""}><div className="flex items-center gap-1"><Monto entero auto={auto} propio={t.precioFijo} disabled={!costo} label="Tu precio" className="w-full min-w-0 font-bold" onCambio={(v) => setT((x) => ({ ...x, precioFijo: v }))} />{t.precioFijo != null && <Volver label="Volver al precio automático" onClick={() => setT({ ...t, precioFijo: null })} />}</div></Field>
       </div>
       <div className="flex flex-wrap gap-x-6 gap-y-3 text-sm font-medium text-slate-700">
         <span className="flex items-center gap-2"><Encendido on={t.enTienda} label="Mostrar en la tienda" onClick={() => setT({ ...t, enTienda: !t.enTienda })} /> Mostrar en la tienda</span>

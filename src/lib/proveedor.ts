@@ -153,13 +153,13 @@ export const ESTADO_TXT: Record<Estado, string> = { sube: "Subió", baja: "Bajó
 
 export type FilaPanel = {
   clave: string; id: string | null; codigo: string; interno: string; nombre: string; descripcion: string; subcategoria: string;
-  antes: number | null; costo: number | null; estado: Estado; agotado: boolean; fotos: string[]; nFotos: number; margen: number | null; dias: number | null; enTienda: boolean; precioActual: number | null;
+  antes: number | null; costo: number | null; estado: Estado; agotado: boolean; fotos: string[]; nFotos: number; margen: number | null; dias: number | null; enTienda: boolean; precioActual: number | null; precioFijo: number | null;
 };
 
 /** Compara la lista (o nada, si todavía no se subió) con los productos que ya tienes, por código del proveedor */
 export function comparar(lista: FilaProveedor[] | null, tec: any[], subcategorias: string[]): FilaPanel[] {
   const mios = new Map(tec.map((p) => [normCodigo(p.provCodigo), p]));
-  const base = (p) => ({ clave: normCodigo(p.provCodigo), id: p.id, codigo: p.provCodigo, interno: p.codigo, nombre: p.marca, descripcion: p.descripcion, subcategoria: p.subcategoria, antes: p.provPrecio, nFotos: p.fotos, margen: p.margen, dias: p.diasEntrega, enTienda: p.enTienda, precioActual: p.precio });
+  const base = (p) => ({ clave: normCodigo(p.provCodigo), id: p.id, codigo: p.provCodigo, interno: p.codigo, nombre: p.marca, descripcion: p.descripcion, subcategoria: p.subcategoria, antes: p.provPrecio, nFotos: p.fotos, margen: p.margen, dias: p.diasEntrega, enTienda: p.enTienda, precioActual: p.precio, precioFijo: p.precioFijo });
   if (!lista) return tec.map((p) => ({ ...base(p), costo: p.provPrecio, estado: (p.agotado ? "agotado" : "igual") as Estado, agotado: p.agotado, fotos: [] }));
   const vistos = new Set<string>();
   const filas: FilaPanel[] = lista.map((f) => {
@@ -168,7 +168,7 @@ export function comparar(lista: FilaProveedor[] | null, tec: any[], subcategoria
     const agotado = f.stock <= 0;
     if (!p) return {
       clave: f.codigo, id: null, codigo: f.codigo, interno: "", nombre: f.nombre || f.codigo, descripcion: f.descripcion, subcategoria: elegirSubcategoria(f, subcategorias),
-      antes: null, costo: f.costo, estado: agotado ? "agotado" : f.costo == null ? "sinprecio" : "nuevo", agotado, fotos: f.fotos, nFotos: 0, margen: null, dias: null, enTienda: true, precioActual: null,
+      antes: null, costo: f.costo, estado: agotado ? "agotado" : f.costo == null ? "sinprecio" : "nuevo", agotado, fotos: f.fotos, nFotos: 0, margen: null, dias: null, enTienda: true, precioActual: null, precioFijo: null,
     };
     const costo = f.costo ?? p.provPrecio;
     const estado: Estado = agotado ? "agotado" : f.costo == null ? "sinprecio" : costo > p.provPrecio ? "sube" : costo < p.provPrecio ? "baja" : p.agotado ? "vuelve" : "igual";

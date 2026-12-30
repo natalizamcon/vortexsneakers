@@ -235,7 +235,7 @@ Primero pega en Supabase el archivo `supabase/17_actualizacion_registro_facil.sq
 
 ## Tecnología bajo pedido (versión 30/12)
 
-Primero pega en Supabase el archivo `supabase/18_actualizacion_tecnologia.sql` (SQL Editor → New query → pegar todo → Run). Debe decir ✅. Incluye todo lo anterior.
+Primero pega en Supabase el archivo `supabase/19_actualizacion_precio_manual.sql` (SQL Editor → New query → pegar todo → Run). Debe decir ✅. Incluye todo lo anterior.
 
 **Agregar productos por link (menú → Proveedor → Agregar por link):**
 1. Copia el link del producto en digicorp.com.bo y pégalo. Pueden ser varios, uno por línea.
@@ -244,6 +244,9 @@ Primero pega en Supabase el archivo `supabase/18_actualizacion_tecnologia.sql` (
 4. Toca **Agregar a la tienda**.
 
 - Para cambiar el precio de un producto que ya tienes, toca su nombre en la lista o pega otra vez su link.
+- **Cambiar tu precio de venta:** escríbelo en **Tu precio**, antes de subir el producto o cuando ya está en la tienda (y toca **Aplicar cambios a la tienda**). Dice “A mano” y no se mueve aunque cambie el margen o el precio de Digicorp. La flecha ↺ vuelve al automático.
+- Si Digicorp sube o baja, escribe el precio nuevo en la columna **Proveedor**.
+- Los pedidos ya hechos conservan el precio con el que se pidieron.
 - Si se agota, toca su nombre y activa **Agotado en el proveedor**: se oculta de la tienda.
 
 **Cargar productos con una lista (menú → Proveedor):**

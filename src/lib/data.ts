@@ -67,7 +67,7 @@ export async function cargarTodo(esAdmin: boolean) {
         photos: ph, fotos: ph.length, videos: videosPor[p.id] || [], fechaIngreso: p.fecha_ingreso, creado: p.creado_en, costoCompra: num(p.costo_compra), costoTransporte: num(p.costo_transporte),
         precio: num(p.precio), estado: p.estado, socio: p.creado_por,
         bajaMotivo: p.baja_motivo || "", bajaEn: p.baja_en || null, bajaPor: p.baja_por || null, qrId: p.qr_id || null,
-        esTec: p.tipo === "Tecnología", subcategoria: p.subcategoria || "", provCodigo: p.prov_codigo || "", provPrecio: num(p.prov_precio), margen: p.margen == null ? null : num(p.margen),
+        esTec: p.tipo === "Tecnología", subcategoria: p.subcategoria || "", provCodigo: p.prov_codigo || "", provPrecio: num(p.prov_precio), margen: p.margen == null ? null : num(p.margen), precioFijo: p.precio_fijo == null ? null : num(p.precio_fijo),
         diasEntrega: p.dias_entrega == null ? null : num(p.dias_entrega), enTienda: p.en_tienda !== false, agotado: !!p.agotado,
       };
     });
@@ -346,7 +346,7 @@ export function crearAcciones({ db, me, recargar, toast }) {
     async aplicarProveedor(filas, config, onEstado = (_t: string) => {}) {
       onEstado("Guardando productos y precios…");
       const { data, error } = await supabase.rpc("tec_aplicar", {
-        p_filas: filas.map((f) => ({ id: f.id, codigo: f.codigo, nombre: f.nombre, descripcion: f.descripcion, subcategoria: f.subcategoria, costo: f.costo, margen: f.margen, dias: f.dias, en_tienda: f.enTienda, agotado: f.agotado })),
+        p_filas: filas.map((f) => ({ id: f.id, codigo: f.codigo, nombre: f.nombre, descripcion: f.descripcion, subcategoria: f.subcategoria, costo: f.costo, margen: f.margen, precio_fijo: f.precioFijo ?? null, dias: f.dias, en_tienda: f.enTienda, agotado: f.agotado })),
         p_config: config,
       });
       if (error) { onEstado(""); return fallo(error); }
@@ -372,7 +372,7 @@ export function crearAcciones({ db, me, recargar, toast }) {
       return { ...data, copiadas, fallidas };
     },
     async guardarTec(id, t) {
-      return rpc("tec_guardar", { p_id: id, p: { codigo: t.codigo, nombre: t.nombre, descripcion: t.descripcion, subcategoria: t.subcategoria, costo: String(t.costo), margen: String(t.margen ?? ""), dias: String(t.dias ?? ""), en_tienda: t.enTienda, agotado: t.agotado } }, (c) => `${c} actualizado.`);
+      return rpc("tec_guardar", { p_id: id, p: { codigo: t.codigo, nombre: t.nombre, descripcion: t.descripcion, subcategoria: t.subcategoria, costo: String(t.costo), margen: String(t.margen ?? ""), precio_fijo: String(t.precioFijo ?? ""), dias: String(t.dias ?? ""), en_tienda: t.enTienda, agotado: t.agotado } }, (c) => `${c} actualizado.`);
     },
     async eliminarTec(p) {
       const { data, error } = await supabase.rpc("tec_eliminar", { p_id: p.id });

@@ -208,7 +208,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
           </div>
         )}
         <div className="max-w-6xl mx-auto h-16 px-3 sm:px-6 flex items-center gap-2">
-          <button onClick={irAlInicio} aria-label="Ir al inicio"><Logo /></button>
+          <button onClick={irAlInicio} aria-label="Ir al inicio"><Logo tienda /></button>
           <nav className="ml-auto flex items-center gap-1 sm:gap-2">
             {cuenta && (
               <button onClick={() => { setVista(vista === "pedidos" ? "catalogo" : "pedidos"); window.scrollTo(0, 0); }} aria-label="Mis pedidos" className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-sm font-medium ${vista === "pedidos" ? "bg-purple-50 text-purple-700" : "text-slate-600 hover:bg-slate-100"}`}><Package size={19} /><span className="hidden sm:inline">Mis pedidos</span></button>

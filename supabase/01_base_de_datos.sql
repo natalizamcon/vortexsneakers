@@ -2983,6 +2983,9 @@ alter table public.productos add column if not exists proveedor_id uuid referenc
 alter table public.productos add column if not exists prov_codigo text not null default '';
 alter table public.productos add column if not exists prov_precio numeric(12,2);
 alter table public.productos add column if not exists margen numeric(6,2);           -- vacío = margen general
+alter table public.productos add column if not exists precio_fijo numeric(12,2);     -- precio puesto a mano (vacío = automático)
+alter table public.productos drop constraint if exists productos_precio_fijo_ok;
+alter table public.productos add constraint productos_precio_fijo_ok check (precio_fijo is null or precio_fijo > 0);
 alter table public.productos add column if not exists dias_entrega int;              -- vacío = días por defecto
 alter table public.productos add column if not exists en_tienda boolean not null default true;
 alter table public.productos add column if not exists agotado boolean not null default false;
@@ -3048,7 +3051,7 @@ begin
     new.prov_codigo      := upper(trim(new.prov_codigo));
     new.costo_compra     := coalesce(new.prov_precio, 0);
     new.costo_transporte := 0;
-    new.precio           := coalesce(public._tec_precio(new.prov_precio, new.margen), 0);
+    new.precio           := coalesce(new.precio_fijo, public._tec_precio(new.prov_precio, new.margen), 0);   -- el precio a mano manda
     new.actualizado_en   := now();
     return new;
   end if;
@@ -3106,7 +3109,7 @@ select 'Digicorp', '', null where not exists (select 1 from public.proveedores w
 -- ---------------------------------------------------------------------
 -- Panel "Proveedor": aplicar la lista a la tienda (admin e inventario)
 --  p_config: { margen, redondeo, dias }   (lo que no venga, no cambia)
---  p_filas : [{ id?, codigo, nombre, descripcion, subcategoria, costo, margen, dias, en_tienda, agotado }]
+--  p_filas : [{ id?, codigo, nombre, descripcion, subcategoria, costo, margen, precio_fijo, dias, en_tienda, agotado }]
 --  Los productos que ya existen se buscan por id o por código del proveedor.
 --  En los que ya existen NO se cambia el nombre, y la descripción solo se llena si estaba vacía.
 -- ---------------------------------------------------------------------
@@ -3134,7 +3137,7 @@ begin
 
   for f in select * from jsonb_to_recordset(coalesce(p_filas, '[]'::jsonb))
              as x(id uuid, codigo text, nombre text, descripcion text, subcategoria text, costo numeric,
-                  margen numeric, dias int, en_tienda boolean, agotado boolean) loop
+                  margen numeric, precio_fijo numeric, dias int, en_tienda boolean, agotado boolean) loop
     if coalesce(trim(f.codigo), '') = '' then raise exception 'Hay un producto sin código del proveedor.'; end if;
     v_id := null;
     if f.id is not null then
@@ -3148,9 +3151,9 @@ begin
       if coalesce(f.costo, 0) <= 0 then raise exception 'Revisa el precio de %.', f.codigo; end if;
       if coalesce(trim(f.nombre), '') = '' then raise exception 'El producto % no tiene nombre.', f.codigo; end if;
       insert into public.productos(tipo, marca, modelo, categoria, color, estado_fisico, descripcion, subcategoria,
-                                   proveedor_id, prov_codigo, prov_precio, margen, dias_entrega, en_tienda, agotado, precio, codigo)
+                                   proveedor_id, prov_codigo, prov_precio, margen, precio_fijo, dias_entrega, en_tienda, agotado, precio, codigo)
       values ('Tecnología', left(trim(f.nombre), 160), '', 'Tecnología', '', 'Nuevo', left(trim(coalesce(f.descripcion, '')), 2000),
-              left(trim(coalesce(f.subcategoria, '')), 60), v_prov, trim(f.codigo), f.costo, f.margen, f.dias,
+              left(trim(coalesce(f.subcategoria, '')), 60), v_prov, trim(f.codigo), f.costo, f.margen, f.precio_fijo, f.dias,
               coalesce(f.en_tienda, true), coalesce(f.agotado, false), public._tec_precio(f.costo, f.margen), '')
       returning id into v_id;
       v_nuevos := v_nuevos + 1;
@@ -3161,6 +3164,7 @@ begin
         descripcion  = case when descripcion = '' then left(trim(coalesce(f.descripcion, '')), 2000) else descripcion end,
         subcategoria = coalesce(nullif(left(trim(coalesce(f.subcategoria, '')), 60), ''), subcategoria),
         margen       = f.margen,
+        precio_fijo  = f.precio_fijo,
         dias_entrega = f.dias,
         en_tienda    = coalesce(f.en_tienda, en_tienda),
         agotado      = coalesce(f.agotado, agotado)
@@ -3198,6 +3202,7 @@ begin
     prov_precio  = (p->>'costo')::numeric,
     precio       = precio,
     margen       = nullif(p->>'margen', '')::numeric,
+    precio_fijo  = case when p ? 'precio_fijo' then nullif(p->>'precio_fijo', '')::numeric else precio_fijo end,
     dias_entrega = nullif(p->>'dias', '')::int,
     en_tienda    = coalesce((p->>'en_tienda')::boolean, en_tienda),
     agotado      = coalesce((p->>'agotado')::boolean, agotado)
