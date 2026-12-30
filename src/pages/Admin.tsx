@@ -39,6 +39,7 @@ export function ConfigPage({ db, actions }) {
     <div>
       <PageHead title="Configuración" route="/configuracion" desc={`Listas y reglas que el sistema usa en todos los módulos. Versión de la app: ${VERSION}`} />
       <div className="mb-4"><TiendaConfig cfg={cfg} actions={actions} /></div>
+      <div className="mb-4"><TecConfig db={db} cfg={cfg} actions={actions} /></div>
       <div className="grid lg:grid-cols-2 gap-4">
         <Panel title="Canales de venta">
           <div className="flex flex-wrap gap-2 mb-3">{cfg.canales.map((c) => <Chip key={c} tone="Activa" onRemove={() => { if (confirm(`¿Quitar “${c}”?`)) actions.setConfig({ canales: cfg.canales.filter((x) => x !== c) }); }}>{c}</Chip>)}</div>
@@ -66,17 +67,59 @@ export function ConfigPage({ db, actions }) {
   );
 }
 
-export function SearchModal({ db, onClose, setDrawer, setModal }) {
+/** Tecnología bajo pedido: margen general, redondeo, días y subcategorías */
+function TecConfig({ db, cfg, actions }) {
+  const [margen, setMargen] = useState(String(cfg.tecMargen));
+  const [dias, setDias] = useState(String(cfg.tecDias));
+  const [red, setRed] = useState(cfg.tecRedondeo);
+  const [sub, setSub] = useState("");
+  const [busy, run] = useBusy();
+  const m = Number(margen), d = Number(dias);
+  const mal = margen.trim() === "" || !(m >= 0 && m <= 500) || !(Number.isInteger(d) && d >= 1 && d <= 60);
+  const cambios = m !== cfg.tecMargen || d !== cfg.tecDias || red !== cfg.tecRedondeo;
+  const subs = cfg.tecSubcategorias;
+  const quitar = (s) => {
+    const n = db.tec.filter((p) => p.subcategoria === s).length;
+    if (confirm(n ? `${n} producto(s) usan “${s}”. Si la quitas, la seguirán teniendo hasta que les pongas otra. ¿Quitar?` : `¿Quitar “${s}”?`)) actions.setConfig({ tecSubcategorias: subs.filter((x) => x !== s) });
+  };
+  const nueva = sub.trim().slice(0, 60);
+  return (
+    <Panel title="Tecnología bajo pedido" sub="Precio de venta = precio del proveedor + margen, redondeado hacia arriba">
+      <div className="grid lg:grid-cols-2 gap-4">
+        <div>
+          <div className="grid grid-cols-3 gap-3">
+            <Field label="Margen general (%)"><Input type="number" min="0" max="500" inputMode="decimal" value={margen} onChange={(e) => setMargen(e.target.value)} /></Field>
+            <Field label="Redondear a"><Select value={red} onChange={(e) => setRed(Number(e.target.value))} options={[1, 5, 10].map((n) => ({ value: n, label: `Bs ${n}` }))} /></Field>
+            <Field label="Días de entrega"><Input type="number" min="1" max="60" inputMode="numeric" value={dias} onChange={(e) => setDias(e.target.value)} /></Field>
+          </div>
+          <div className="flex items-center justify-between gap-3 mt-3">
+            <p className="text-xs text-slate-500">{mal ? "Revisa los números: margen de 0 a 500 y días de 1 a 60." : "Al guardar se recalculan los precios, menos en los productos con margen propio (esos solo cambian de redondeo)."}</p>
+            <Btn disabled={busy || mal || !cambios} onClick={() => run(async () => { await actions.setConfig({ tecMargen: m, tecDias: d, tecRedondeo: red }); })}>{busy ? <Spinner /> : null} Guardar</Btn>
+          </div>
+        </div>
+        <div>
+          <div className="text-xs font-medium text-slate-600 mb-1.5">Subcategorías</div>
+          <div className="flex flex-wrap gap-2 mb-3">{subs.map((s) => <Chip key={s} tone="Activa" onRemove={() => quitar(s)}>{s}</Chip>)}</div>
+          <div className="flex gap-2"><Input placeholder="Nueva subcategoría (ej.: Gaming)" value={sub} onChange={(e) => setSub(e.target.value)} /><Btn disabled={!nueva || subs.some((s) => s.toLowerCase() === nueva.toLowerCase())} onClick={async () => { if (await actions.setConfig({ tecSubcategorias: [...subs, nueva] })) setSub(""); }}>Agregar</Btn></div>
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+export function SearchModal({ db, onClose, setDrawer, setModal, can }) {
   const [q, setQ] = useState("");
   const s = q.toLowerCase();
   const ps = q ? db.products.filter((p) => `${p.codigo} ${p.marca} ${p.modelo}`.toLowerCase().includes(s)).slice(0, 6) : [];
+  const ts = q && can?.inv ? db.tec.filter((p) => `${p.codigo} ${p.provCodigo} ${p.marca}`.toLowerCase().includes(s)).slice(0, 6) : [];
   const cs = q ? db.clients.filter((c) => `${c.nombre} ${c.telefono}`.toLowerCase().includes(s)).slice(0, 4) : [];
   return (
     <Modal title="Buscar" onClose={onClose}>
       <Input autoFocus placeholder="V012, Nike, María, 7123…" value={q} onChange={(e) => setQ(e.target.value)} />
       {ps.length > 0 && <div><div className="text-xs text-slate-500 mb-1">Pares</div>{ps.map((p) => <button key={p.id} onClick={() => { onClose(); setDrawer(p.id); }} className="w-full flex items-center gap-3 p-2 rounded-lg hover:bg-slate-50 text-left"><span className="w-10 h-8 rounded overflow-hidden vx-photo shrink-0"><ProductPhoto p={p} /></span><span className="text-sm flex-1"><b>{p.codigo}</b> {p.marca} {p.modelo} · T{p.talla}</span><Pill>{p.estado}</Pill></button>)}</div>}
+      {ts.length > 0 && <div><div className="text-xs text-slate-500 mb-1">Tecnología</div>{ts.map((p) => <button key={p.id} onClick={() => { onClose(); setModal({ type: "tec", id: p.id }); }} className="w-full flex items-center gap-3 p-2 rounded-lg hover:bg-slate-50 text-left"><span className="w-10 h-8 rounded overflow-hidden shrink-0"><ProductPhoto p={p} /></span><span className="text-sm flex-1 min-w-0 truncate"><b>{p.codigo}</b> {p.marca} · {p.provCodigo}</span></button>)}</div>}
       {cs.length > 0 && <div><div className="text-xs text-slate-500 mb-1">Clientes</div>{cs.map((c) => <button key={c.id} onClick={() => { onClose(); setModal({ type: "clientDetail", id: c.id }); }} className="w-full flex justify-between p-2 rounded-lg hover:bg-slate-50 text-sm"><span>{c.nombre}</span><span className="text-slate-500">{c.telefono}</span></button>)}</div>}
-      {q && !ps.length && !cs.length && <p className="text-sm text-slate-400">Sin resultados para “{q}”.</p>}
+      {q && !ps.length && !ts.length && !cs.length && <p className="text-sm text-slate-400">Sin resultados para “{q}”.</p>}
     </Modal>
   );
 }
@@ -90,7 +133,7 @@ export const Chip = ({ children, tone, onRemove }) => (
 
 export const PERMS = [
   ["Dashboard e indicadores financieros", "✓", "—", "—"], ["Agenda", "✓", "✓", "✓"], ["Inventario: ver", "✓", "✓", "✓"],
-  ["Inventario: crear, editar y fotos", "✓", "—", "✓"], ["Compras y lotes", "✓", "—", "✓"], ["Reservas", "✓", "✓", "—"],
+  ["Inventario: crear, editar y fotos", "✓", "—", "✓"], ["Compras y lotes", "✓", "—", "✓"], ["Proveedor (tecnología)", "✓", "—", "✓"], ["Reservas", "✓", "✓", "—"],
   ["Ventas y pagos", "✓", "✓", "—"], ["Anular ventas", "✓", "—", "—"], ["Pedidos y entregas", "✓", "✓", "✓"],
   ["Clientes", "✓", "✓", "—"], ["Finanzas y gastos", "✓", "—", "—"], ["Reportes", "✓", "—", "—"], ["Usuarios, actividad y configuración", "✓", "—", "—"],
 ];

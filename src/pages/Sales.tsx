@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import { LayoutDashboard, Package, Truck, Users, ShoppingBag, Wallet, BarChart3, Shield, Settings, Search, Plus, X, Menu, Bell, LogOut, LayoutGrid, List, Clock, CheckCircle2, AlertTriangle, Boxes, Receipt, History, Camera, Phone, MapPin, Lock, Download, FileText, Layers, UserPlus, CreditCard, Ban, Upload, ChevronRight, Eye, EyeOff, Building2, CalendarDays, BellRing, ChevronLeft, Pencil, Trash2, MoreHorizontal, KeyRound, Printer, RefreshCw, ImagePlus, UserCog, Star, Gift, PackageCheck } from "lucide-react";
 import { AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from "recharts";
-import { C, pad2, isoLocal, NOW, TODAY, tick, addDays, diffDays, bs, bs0, fdate, sum, ftime, COLORS, ESTADOS_PEDIDO, DEPARTAMENTOS, TIPOS_EVENTO, RECORDATORIOS, MESES, DIAS, DIAS_LARGO, evDate, fechaLarga, recLabel, agendaEvents, reminderState, TIPOS_ENTREGA, GASTO_CATS, saleTotal, saleCost, paidOf, payState, lotTotal, pCost, computeMetrics, MARCAS, colorHex, ROLES, ACCESO, permisos, exportarCSV, itemLista, norm } from "../lib/utils";
+import { C, pad2, isoLocal, NOW, TODAY, tick, addDays, diffDays, bs, bs0, fdate, sum, ftime, COLORS, ESTADOS_PEDIDO, DEPARTAMENTOS, TIPOS_EVENTO, RECORDATORIOS, MESES, DIAS, DIAS_LARGO, evDate, fechaLarga, recLabel, agendaEvents, reminderState, TIPOS_ENTREGA, GASTO_CATS, saleTotal, saleCost, paidOf, payState, lotTotal, pCost, computeMetrics, MARCAS, colorHex, ROLES, ACCESO, permisos, exportarCSV, itemLista, norm, EN_CAMINO, ESTADOS_PEDIDO_TEC, etapasDe, detalleCorto } from "../lib/utils";
 import { SearchBox } from "../components/search";
 import { entregaWeb, ComprobantesPendientes } from "./Pagos";
 import { Isotipo, Logo, Sneaker, Btn, PILL, Pill, Panel, Field, inputCls, Input, Select, Modal, Stat, PageHead, MRow, Table, Td, Note, ProductPhoto, useBusy, Spinner, PasswordInput } from "../components/ui";
@@ -119,7 +119,7 @@ export function DeliveryFields({ db, d, setD, actions, entregadoOpcion = false }
 }
 
 export function ReserveModal({ db, productId, onClose, actions }) {
-  const p = db.products.find((x) => x.id === productId);
+  const p = db.todos.find((x) => x.id === productId);
   const [busy, run] = useBusy();
   if (!p) return null;
   const [d, setD] = useState({ clienteId: "", canal: db.config.canales[0] || "", horas: db.config.vigenciaHoras, adelanto: "", metodo: "QR", obs: "", ...envioInicial(db) });
@@ -147,7 +147,7 @@ function ItemLinea({ p, precio, onPrecio, regalo, onQuitar = null, lista = null 
       <div className="w-12 h-10 rounded-md overflow-hidden vx-photo shrink-0"><ProductPhoto p={p} /></div>
       <div className="flex-1 min-w-0">
         <div className="text-sm font-medium truncate">{p.codigo} · {p.marca} {p.modelo}</div>
-        <div className="text-xs text-slate-500 truncate">Talla {p.talla} · lista {bs0(lista ?? p.precio)} · costo {bs(pCost(p))}</div>
+        <div className="text-xs text-slate-500 truncate">{detalleCorto(p)} · lista {bs0(lista ?? p.precio)} · costo {bs(pCost(p))}</div>
       </div>
       {regalo
         ? <span className="w-24 text-right text-sm font-semibold text-amber-700 flex items-center justify-end gap-1"><Gift size={14} /> Bs 0</span>
@@ -173,12 +173,12 @@ function RegaloSwitch({ value, onChange }) {
 }
 
 export function SellModal({ db, init, onClose, actions }) {
-  const [items, setItems] = useState((init.productIds || []).map((id) => ({ productId: id, precio: db.products.find((p) => p.id === id).precio })));
+  const [items, setItems] = useState((init.productIds || []).map((id) => ({ productId: id, precio: db.reservations.find((r) => (init.reservaIds || []).includes(r.id) && r.productId === id)?.precio ?? db.todos.find((p) => p.id === id).precio })));
   const res = (init.reservaIds || []).map((r) => db.reservations.find((x) => x.id === r)).filter(Boolean);
   const adelanto = sum(res, (r) => r.adelanto);
   const [d, setD] = useState({ clienteId: init.clienteId || "", canal: res[0]?.canal || db.config.canales[0] || "", pago: "", metodo: "QR", obs: "", regalo: false, entregado: false, ...envioInicial(db), ...(res[0]?.envio || {}) });
   const [busy, run] = useBusy();
-  const ps = items.map((i) => db.products.find((x) => x.id === i.productId)).filter(Boolean);
+  const ps = items.map((i) => db.todos.find((x) => x.id === i.productId)).filter(Boolean);
   const total = d.regalo ? 0 : sum(items, (i) => Number(i.precio) || 0);
   const pago = d.regalo ? 0 : Number(d.pago) || 0;
   const saldo = d.regalo ? 0 : total - adelanto - pago;
@@ -270,7 +270,7 @@ export function EditSaleModal({ db, ventaId, onClose, actions, client }) {
         if (!v && s.regalo) setPrecios(Object.fromEntries(items.map((it) => [it.id, itemLista(db, it)])));
       }} />
       <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
-        {items.map((it) => { const p = db.products.find((x) => x.id === it.productId); return p && (
+        {items.map((it) => { const p = db.todos.find((x) => x.id === it.productId); return p && (
           <ItemLinea key={it.id} p={p} lista={itemLista(db, it)} precio={precios[it.id]} regalo={regalo} onPrecio={(v) => setPrecios({ ...precios, [it.id]: v })} />); })}
       </div>
       {regalo && pagado > 0 && <Note tone="rose">Esta venta tiene {bs(pagado)} cobrados. Al marcarla como regalo, esos pagos quedan como devueltos y dejan de contar como dinero cobrado.</Note>}
@@ -284,7 +284,7 @@ export function EditSaleModal({ db, ventaId, onClose, actions, client }) {
       )}
       <div className="grid sm:grid-cols-2 gap-3">
         <Field label="Canal o punto de venta"><Select value={canal} onChange={(e) => setCanal(e.target.value)} options={canales} /></Field>
-        <Field label="Estado de la entrega"><Select value={pedido} onChange={(e) => setPedido(e.target.value)} options={ESTADOS_PEDIDO} /></Field>
+        <Field label="Estado de la entrega"><Select value={pedido} onChange={(e) => setPedido(e.target.value)} options={etapasDe(s)} /></Field>
       </div>
       {pedido !== "Entregado" && <Btn variant="outline" className="w-full" onClick={() => setPedido("Entregado")}><PackageCheck size={15} /> Marcar como ya entregado</Btn>}
       <p className="text-xs text-slate-500">Cada cambio queda anotado en Actividad con tu nombre.</p>
@@ -345,9 +345,9 @@ export function Reservations({ db, actions, setModal, client, prod, userName, ca
     const grupo = r.web && r.pedidoWeb ? db.reservations.filter((x) => x.pedidoWeb === r.pedidoWeb && x.estado === "Activa") : [r];
     setModal({ type: "sell", productIds: grupo.map((x) => x.productId), reservaIds: grupo.map((x) => x.id), clienteId: r.clienteId });
   };
-  const cancelar = (r) => { if (confirm("¿Cancelar la reserva? El par vuelve a Disponibles.")) actions.cancelReservation(r.id); };
+  const cancelar = (r) => { if (confirm(r.bajoPedido ? "¿Cancelar este pedido de tecnología?" : "¿Cancelar la reserva? El par vuelve a Disponibles.")) actions.cancelReservation(r.id); };
   const Etiqueta = ({ r }) => r.web ? (
-    <span className="inline-flex items-center gap-1 rounded-full bg-cyan-50 text-cyan-800 ring-1 ring-inset ring-cyan-200 px-2 py-0.5 text-xs font-semibold"><ShoppingBag size={11} /> Tienda · {r.tipoWeb === "Reserva" ? "reserva" : "compra"} · {r.pedidoWeb}</span>
+    <span className="inline-flex items-center gap-1 rounded-full bg-cyan-50 text-cyan-800 ring-1 ring-inset ring-cyan-200 px-2 py-0.5 text-xs font-semibold"><ShoppingBag size={11} /> Tienda · {r.bajoPedido ? "tecnología" : r.tipoWeb === "Reserva" ? "reserva" : "compra"} · {r.pedidoWeb}</span>
   ) : null;
   // Estado del pago del pedido web según el último comprobante
   const compDe = (r) => r.web ? db.comprobantes.filter((c) => c.pedido === r.pedidoWeb).sort((a, b) => b.creado.localeCompare(a.creado))[0] : null;
@@ -361,7 +361,7 @@ export function Reservations({ db, actions, setModal, client, prod, userName, ca
   };
   const mensaje = (r) => {
     const c = client(r.clienteId);
-    const pares = db.reservations.filter((x) => x.pedidoWeb === r.pedidoWeb && x.estado === "Activa").map((x) => { const p = prod(x.productId); return p ? `${p.codigo} ${p.marca} ${p.modelo} talla ${p.talla}` : ""; }).filter(Boolean);
+    const pares = db.reservations.filter((x) => x.pedidoWeb === r.pedidoWeb && x.estado === "Activa").map((x) => { const p = prod(x.productId); return p ? `${p.codigo} ${p.marca} ${p.modelo}${p.esTec ? "" : ` talla ${p.talla}`}` : ""; }).filter(Boolean);
     return `Hola ${c?.nombre?.split(" ")[0] || ""}, te escribimos de VORTEX SNEAKERS por tu pedido ${r.pedidoWeb}: ${pares.join(", ")}.`;
   };
   const Acciones = ({ r, movil = false }) => tab !== "Activa" ? null : (
@@ -386,7 +386,7 @@ export function Reservations({ db, actions, setModal, client, prod, userName, ca
         </label>
       </div>
       <Panel>
-        <Table head={["Reserva", "Par", "Cliente", "Origen", "Entrega", "Adelanto", tab === "Activa" ? "Vence en" : "Fecha", ""]} empty={!list.length && "No hay reservas en esta lista."} mobile={list.map((r) => { const p = prod(r.productId), c = client(r.clienteId); const h = (new Date(r.vence) - NOW) / 3600000; return p && (
+        <Table head={["Reserva", "Par", "Cliente", "Origen", "Entrega", "Adelanto", tab === "Activa" ? "Vence en" : "Fecha", ""]} empty={!list.length && "No hay reservas en esta lista."} mobile={list.map((r) => { const p = prod(r.productId), c = client(r.clienteId); const h = (new Date(r.vence).getTime() - NOW) / 3600000; return p && (
           <MRow key={r.id}>
             <div className="flex gap-3">
               <div className="w-14 h-11 rounded-md overflow-hidden vx-photo shrink-0"><ProductPhoto p={p} /></div>
@@ -401,9 +401,9 @@ export function Reservations({ db, actions, setModal, client, prod, userName, ca
             </div>
             <Acciones r={r} movil />
           </MRow>); })}>
-          {list.map((r) => { const p = prod(r.productId), c = client(r.clienteId); const h = (new Date(r.vence) - NOW) / 3600000; return p && (
+          {list.map((r) => { const p = prod(r.productId), c = client(r.clienteId); const h = (new Date(r.vence).getTime() - NOW) / 3600000; return p && (
             <tr key={r.id} className={r.web && tab === "Activa" ? "bg-cyan-50/40" : ""}>
-              <Td className="font-medium">{r.id}</Td><Td><span className="vx-d font-semibold">{p.codigo}</span> <span className="text-slate-500">{p.marca} {p.modelo} T{p.talla}</span></Td>
+              <Td className="font-medium">{r.id}</Td><Td><span className="vx-d font-semibold">{p.codigo}</span> <span className="text-slate-500">{p.marca} {p.modelo}{p.esTec ? "" : ` T${p.talla}`}</span></Td>
               <Td>{c?.nombre}<div className="text-xs text-slate-500 flex items-center gap-1"><Phone size={11} />{c?.telefono}</div></Td>
               <Td>{r.web ? <div className="flex flex-col items-start gap-1"><Etiqueta r={r} /><PagoWeb r={r} /></div> : <span>{userName(r.socio)}<div className="text-xs text-slate-500">{r.canal}</div></span>}</Td>
               <Td className="max-w-xs whitespace-normal text-xs text-slate-600">{r.web ? <>{entregaWeb(r.envio)}{r.obs && tab === "Activa" ? <div className="italic text-slate-500">“{r.obs}”</div> : null}</> : (r.envio?.entrega || "—")}</Td>
@@ -441,7 +441,7 @@ export function Sales({ db, m, setModal, client, userName, can }) {
             <div className={s.estado === "Anulada" ? "opacity-50" : ""}>
               <div className="flex items-center justify-between gap-2"><span className="text-sm font-semibold">{s.id} <span className="font-normal text-slate-500">· {fdate(s.fecha)}</span></span><Pill>{st}</Pill></div>
               <div className="flex items-end justify-between gap-2 mt-1">
-                <div className="min-w-0"><div className="text-sm truncate">{client(s.clienteId)?.nombre}</div><div className="text-xs text-slate-500 truncate">{s.items.map((i) => db.products.find((p) => p.id === i.productId)?.codigo).join(", ")} · {s.canal}</div></div>
+                <div className="min-w-0"><div className="text-sm truncate">{client(s.clienteId)?.nombre}</div><div className="text-xs text-slate-500 truncate">{s.items.map((i) => db.todos.find((p) => p.id === i.productId)?.codigo).join(", ")} · {s.canal}</div></div>
                 <div className="text-right vx-num shrink-0"><div className="text-sm font-semibold">{bs0(t)}</div>{s.estado === "Activa" && t - pd > 0 && <div className="text-xs text-rose-600">Saldo {bs0(t - pd)}</div>}</div>
               </div>
               {s.estado === "Activa" && <div className="flex gap-2 mt-2">{t - pd > 0 && <Btn size="sm" className="flex-1" onClick={() => setModal({ type: "pay", ventaId: s.id })}>Registrar pago</Btn>}{can.admin && <Btn size="sm" variant="outline" onClick={() => setModal({ type: "editSale", ventaId: s.id })}><Pencil size={13} /> Modificar</Btn>}{can.admin && <Btn size="sm" variant="outline" onClick={() => setModal({ type: "void", ventaId: s.id })}>Anular</Btn>}</div>}
@@ -450,7 +450,7 @@ export function Sales({ db, m, setModal, client, userName, can }) {
           {list.map((s) => { const t = saleTotal(s), pd = paidOf(db, s.id), st = payState(db, s); return (
             <tr key={s.id} className={s.estado === "Anulada" ? "opacity-50" : ""}>
               <Td className="font-medium">{s.id}</Td><Td>{fdate(s.fecha)}</Td><Td>{client(s.clienteId)?.nombre}</Td>
-              <Td>{s.items.map((i) => db.products.find((p) => p.id === i.productId)?.codigo).join(", ")}</Td>
+              <Td>{s.items.map((i) => db.todos.find((p) => p.id === i.productId)?.codigo).join(", ")}</Td>
               <Td className="vx-num font-medium">{bs(t)}</Td><Td className="vx-num text-cyan-700">{bs(s.estado === "Anulada" ? 0 : pd)}</Td><Td className="vx-num text-rose-600">{s.estado === "Anulada" ? "—" : bs(t - pd)}</Td>
               <Td><Pill>{st}</Pill></Td><Td>{s.canal}</Td><Td>{userName(s.socio)}</Td>
               <Td>{s.estado === "Activa" && <div className="flex gap-1.5">{t - pd > 0 && <Btn size="sm" onClick={() => setModal({ type: "pay", ventaId: s.id })}>Registrar pago</Btn>}{can.admin && <Btn size="sm" variant="outline" onClick={() => setModal({ type: "editSale", ventaId: s.id })}><Pencil size={13} /> Modificar</Btn>}{can.admin && <Btn size="sm" variant="ghost" onClick={() => setModal({ type: "void", ventaId: s.id })}>Anular</Btn>}</div>}</Td>
@@ -464,18 +464,20 @@ export function Sales({ db, m, setModal, client, userName, can }) {
 export function Orders({ db, actions, client, setModal }) {
   const active = db.sales.filter((s) => s.estado === "Activa");
   const [mob, setMob] = useState(ESTADOS_PEDIDO[0]);
-  const card = (s, idx) => { const c = client(s.clienteId), saldo = saleTotal(s) - paidOf(db, s.id); return (
+  // La columna "En camino del proveedor" solo aparece si hay pedidos de tecnología
+  const ETAPAS = active.some((s) => s.bajoPedido) ? ESTADOS_PEDIDO_TEC : ESTADOS_PEDIDO;
+  const card = (s) => { const etapas = etapasDe(s), idx = etapas.indexOf(s.pedido), c = client(s.clienteId), saldo = saleTotal(s) - paidOf(db, s.id); return (
     <div key={s.id} className="bg-white rounded-lg border border-slate-200 hover:border-cyan-400 transition-colors">
       <button className="w-full text-left p-3" onClick={() => setModal({ type: "order", ventaId: s.id })} aria-label={`Ver detalle del pedido ${s.id}`}>
         <div className="flex justify-between items-start"><span className="text-sm font-semibold">{s.id}</span>{saldo > 0 ? <Pill tone="Pendiente">Saldo {bs0(saldo)}</Pill> : <Pill tone="Pagado">Pagado</Pill>}</div>
         <div className="text-sm mt-1">{c?.nombre}</div>
         <div className="text-xs text-slate-500 flex items-center gap-1 mt-0.5"><MapPin size={11} />{s.entrega.tipo}{s.entrega.destino ? ` a ${s.entrega.destino}` : ` · ${c?.zona}`}</div>
         <div className="flex flex-wrap items-center gap-1 mt-2">
-          {s.items.map((i) => { const p = db.products.find((x) => x.id === i.productId); if (!p) return null; return <span key={i.productId} className="flex items-center gap-1 bg-slate-50 rounded-md pr-1.5 text-xs font-semibold"><span className="w-8 h-6 rounded overflow-hidden vx-photo inline-block"><ProductPhoto p={p} /></span>{p.codigo}</span>; })}
+          {s.items.map((i) => { const p = db.todos.find((x) => x.id === i.productId); if (!p) return null; return <span key={i.productId} className="flex items-center gap-1 bg-slate-50 rounded-md pr-1.5 text-xs font-semibold"><span className="w-8 h-6 rounded overflow-hidden vx-photo inline-block"><ProductPhoto p={p} /></span>{p.codigo}</span>; })}
         </div>
-        <div className="text-xs text-slate-500 mt-1.5">{s.entrega.tipo === "Recojo en punto" ? "Recojo" : "Envío"} {fdate(s.entrega.fechaEstimada)}</div>
+        <div className="text-xs text-slate-500 mt-1.5">{s.entrega.tipo === "Recojo en punto" ? "Recojo" : "Envío"} {fdate(s.entrega.fechaEstimada)}{s.bajoPedido && <span className="ml-1.5 rounded bg-purple-50 text-purple-700 font-semibold px-1.5 py-0.5">Tecnología</span>}</div>
       </button>
-      {idx < ESTADOS_PEDIDO.length - 1 && <div className="px-3 pb-3"><Btn size="sm" variant="outline" className="w-full" onClick={() => actions.advanceOrder(s.id)}>Pasar a {ESTADOS_PEDIDO[idx + 1].toLowerCase()}</Btn></div>}
+      {idx < etapas.length - 1 && <div className="px-3 pb-3"><Btn size="sm" variant="outline" className="w-full" onClick={() => actions.advanceOrder(s.id)}>Pasar a {etapas[idx + 1].toLowerCase()}</Btn></div>}
     </div>); };
   return (
     <div>
@@ -483,21 +485,21 @@ export function Orders({ db, actions, client, setModal }) {
       {/* Celular: una etapa a la vez */}
       <div className="sm:hidden">
         <div className="flex gap-1.5 overflow-x-auto vx-noscroll pb-2 mb-2 -mx-3 px-3">
-          {ESTADOS_PEDIDO.map((st) => { const n = active.filter((s) => s.pedido === st).length; return (
+          {ETAPAS.map((st) => { const n = active.filter((s) => s.pedido === st).length; return (
             <button key={st} onClick={() => setMob(st)} aria-pressed={mob === st} className={`shrink-0 flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm ${mob === st ? "bg-slate-900 text-white" : "bg-white border border-slate-200 text-slate-600"}`}>{st}<span className={`text-xs rounded-full px-1.5 ${mob === st ? "bg-white text-slate-900" : "bg-slate-100"}`}>{n}</span></button>); })}
         </div>
         <div className="space-y-2">
-          {active.filter((s) => s.pedido === mob).map((s) => card(s, ESTADOS_PEDIDO.indexOf(mob)))}
+          {active.filter((s) => s.pedido === mob).map((s) => card(s))}
           {!active.some((s) => s.pedido === mob) && <p className="text-sm text-slate-400 text-center py-10">Sin pedidos en esta etapa.</p>}
         </div>
       </div>
       {/* Computadora y tablet: tablero por columnas */}
       <div className="hidden sm:flex gap-3 overflow-x-auto pb-3">
-        {ESTADOS_PEDIDO.map((st, idx) => { const list = active.filter((s) => s.pedido === st); return (
+        {ETAPAS.map((st) => { const list = active.filter((s) => s.pedido === st); return (
           <div key={st} className="w-72 shrink-0 bg-slate-100 rounded-xl p-2.5">
             <div className="flex items-center justify-between px-1 mb-2"><span className="text-sm font-semibold text-slate-700">{st}</span><span className="text-xs bg-white rounded-full px-2 py-0.5 text-slate-600">{list.length}</span></div>
             <div className="space-y-2 max-h-96 overflow-y-auto">
-              {list.map((s) => card(s, idx))}
+              {list.map((s) => card(s))}
               {!list.length && <p className="text-xs text-slate-400 text-center py-6">Sin pedidos</p>}
             </div>
           </div>); })}
@@ -512,16 +514,17 @@ export function OrderDetail({ db, ventaId, onClose, actions, client, userName, s
   const c = client(s.clienteId);
   const [open, setOpen] = useState(s.items[0]?.productId);
   const total = saleTotal(s), pd = paidOf(db, s.id), saldo = total - pd;
-  const idx = ESTADOS_PEDIDO.indexOf(s.pedido);
+  const etapas = etapasDe(s);
+  const idx = etapas.indexOf(s.pedido);
   const e = s.entrega;
   return (
     <Modal wide title={`Pedido ${s.id}`} onClose={onClose} footer={<>
       {can.admin && s.estado === "Activa" && <Btn variant="outline" onClick={() => setModal({ type: "editSale", ventaId })}><Pencil size={15} /> Modificar</Btn>}
       {saldo > 0 && can.sell && <Btn variant="outline" onClick={() => setModal({ type: "pay", ventaId })}><CreditCard size={15} /> Registrar pago</Btn>}
-      {idx < ESTADOS_PEDIDO.length - 1 ? <Btn onClick={() => actions.advanceOrder(s.id)}>Pasar a {ESTADOS_PEDIDO[idx + 1].toLowerCase()}</Btn> : <Btn variant="ghost" onClick={onClose}>Cerrar</Btn>}
+      {idx < etapas.length - 1 ? <Btn onClick={() => actions.advanceOrder(s.id)}>Pasar a {etapas[idx + 1].toLowerCase()}</Btn> : <Btn variant="ghost" onClick={onClose}>Cerrar</Btn>}
     </>}>
       <ol className="flex items-start" aria-label="Avance del pedido">
-        {ESTADOS_PEDIDO.map((st, i) => (
+        {etapas.map((st, i) => (
           <li key={st} className="flex-1 flex flex-col items-center text-center relative">
             {i > 0 && <span className={`absolute top-3 right-1/2 w-full h-0.5 ${i <= idx ? "bg-cyan-500" : "bg-slate-200"}`} />}
             <span className={`relative z-10 w-6 h-6 rounded-full grid place-items-center text-xs font-bold ${i < idx ? "bg-cyan-500 text-white" : i === idx ? "bg-purple-700 text-white" : "bg-slate-200 text-slate-500"}`}>{i < idx ? "✓" : i + 1}</span>
@@ -529,6 +532,9 @@ export function OrderDetail({ db, ventaId, onClose, actions, client, userName, s
           </li>
         ))}
       </ol>
+      {s.bajoPedido && s.estado === "Activa" && [etapas[0], EN_CAMINO].includes(s.pedido) && <Note>{s.pedido === etapas[0]
+        ? <>Compra al proveedor: <b>{s.items.map((it) => db.todos.find((x) => x.id === it.productId)).filter((p) => p?.esTec).map((p) => `${p.provCodigo} (${p.marca})`).join(", ")}</b>. Cuando lo hayas comprado, pasa el pedido a “En camino del proveedor”.</>
+        : "Cuando te llegue el producto, pasa el pedido a “Preparando”."}</Note>}
       <div className="grid sm:grid-cols-2 gap-3 text-sm">
         <div className="rounded-xl bg-slate-50 p-3">
           <div className="text-xs text-slate-500 mb-1">Cliente</div>
@@ -548,13 +554,13 @@ export function OrderDetail({ db, ventaId, onClose, actions, client, userName, s
         </div>
       </div>
       <div>
-        <div className="text-xs font-semibold text-slate-700 mb-1.5">Pares del pedido ({s.items.length})</div>
+        <div className="text-xs font-semibold text-slate-700 mb-1.5">{s.bajoPedido ? "Productos" : "Pares"} del pedido ({s.items.length})</div>
         <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
-          {s.items.map((it) => { const p = db.products.find((x) => x.id === it.productId); if (!p) return null; const lot = db.lots.find((l) => l.id === p.lote) || { id: p.lote, nombre: "" }; const isOpen = open === p.id; return (
+          {s.items.map((it) => { const p = db.todos.find((x) => x.id === it.productId); if (!p) return null; const lot = db.lots.find((l) => l.id === p.lote) || { id: p.lote, nombre: "" }; const isOpen = open === p.id; return (
             <div key={p.id}>
               <button className="w-full flex items-center gap-3 p-2.5 text-left hover:bg-slate-50" onClick={() => setOpen(isOpen ? null : p.id)} aria-expanded={isOpen}>
                 <div className="w-14 h-11 rounded-md overflow-hidden vx-photo shrink-0"><ProductPhoto p={p} /></div>
-                <div className="flex-1 min-w-0"><div className="text-sm font-semibold truncate">{p.codigo} · {p.marca} {p.modelo}</div><div className="text-xs text-slate-500">Talla {p.talla} · {p.color} · {p.origen}</div></div>
+                <div className="flex-1 min-w-0"><div className="text-sm font-semibold truncate">{p.codigo} · {p.marca} {p.modelo}</div><div className="text-xs text-slate-500">{p.esTec ? detalleCorto(p) : `Talla ${p.talla} · ${p.color} · ${p.origen}`}</div></div>
                 <span className="vx-num text-sm font-semibold">{bs0(it.precio)}</span>
                 <ChevronRight size={16} className={`text-slate-400 transition-transform ${isOpen ? "rotate-90" : ""}`} />
               </button>
@@ -562,10 +568,10 @@ export function OrderDetail({ db, ventaId, onClose, actions, client, userName, s
                 <div className="px-3 pb-3 grid sm:grid-cols-3 gap-3">
                   <div className="vx-photo rounded-xl overflow-hidden aspect-video"><ProductPhoto p={p} /></div>
                   <dl className="sm:col-span-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
-                    {[["Categoría", p.categoria], ["Estado físico", p.estadoFisico], ["Lote", `${lot.id} · ${lot.nombre}`], ["Fotos", `${p.fotos} cargadas`], ["Precio vendido", bs(it.precio)], ["Costo del par", bs(it.costo)]].map(([k, v]) => <div key={k}><dt className="text-xs text-slate-500">{k}</dt><dd className="font-medium vx-num">{v}</dd></div>)}
-                    <div className="col-span-2 rounded-lg bg-cyan-50 px-2.5 py-1.5 flex justify-between text-cyan-800 font-semibold"><span>Utilidad del par</span><span className="vx-num">{bs(it.precio - it.costo)}</span></div>
+                    {(p.esTec ? [["Subcategoría", p.subcategoria || "—"], ["Código del proveedor", p.provCodigo], ["Precio vendido", bs(it.precio)], ["Costo", bs(it.costo)]] : [["Categoría", p.categoria], ["Estado físico", p.estadoFisico], ["Lote", `${lot.id} · ${lot.nombre}`], ["Fotos", `${p.fotos} cargadas`], ["Precio vendido", bs(it.precio)], ["Costo del par", bs(it.costo)]]).map(([k, v]) => <div key={k}><dt className="text-xs text-slate-500">{k}</dt><dd className="font-medium vx-num">{v}</dd></div>)}
+                    <div className="col-span-2 rounded-lg bg-cyan-50 px-2.5 py-1.5 flex justify-between text-cyan-800 font-semibold"><span>{p.esTec ? "Ganancia" : "Utilidad del par"}</span><span className="vx-num">{bs(it.precio - it.costo)}</span></div>
                     <div className="col-span-2 text-xs text-slate-500">{p.descripcion}</div>
-                    <div className="col-span-2"><Btn size="sm" variant="outline" onClick={() => { onClose(); setDrawer(p.id); }}>Abrir ficha completa del par</Btn></div>
+                    {(!p.esTec || can.inv) && <div className="col-span-2"><Btn size="sm" variant="outline" onClick={() => { onClose(); if (p.esTec) setModal({ type: "tec", id: p.id }); else setDrawer(p.id); }}>Abrir ficha completa{p.esTec ? "" : " del par"}</Btn></div>}
                   </dl>
                 </div>
               )}

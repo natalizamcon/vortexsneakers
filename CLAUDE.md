@@ -31,7 +31,7 @@ Dueños: dos socios (administradores). Roles: admin, vendedor, inventario. Clien
 - `src/App.tsx`: sesión (tienda / sistema / sin acceso), menú, ventanas (`modal.type`).
 - `src/lib/data.ts`: carga de datos (`cargarTodo`) y todas las acciones (`crearAcciones`).
 - `src/lib/utils.ts`: cálculos (métricas, ganancias, regalos), formatos, constantes.
-- `src/pages/`: Dashboard, Inventory, Lots, Sales (reservas, ventas, pedidos), Clients, Finance, Admin (config, usuarios), Tienda (pública), Qr, Pagos (comprobantes).
+- `src/pages/`: Dashboard, Inventory, Lots, Sales (reservas, ventas, pedidos), Clients, Finance, Admin (config, usuarios), Tienda (pública), Qr, Pagos (comprobantes), Proveedor (lista de Digicorp, márgenes, fotos en grupo).
 - `src/components/`: ui (Modal, Btn…), photos, recorte, videos, carrusel, mapa, search.
 - `src/lib/atras.ts`: botón atrás del celular. `src/lib/bloqueo.ts`: la página no se mueve con ventanas abiertas.
 
@@ -39,6 +39,8 @@ Dueños: dos socios (administradores). Roles: admin, vendedor, inventario. Clien
 - Cada par es único (código V001…). Fardos/lotes con costo; ganancia líquida = ventas − costo (los regalos solo descuentan su costo).
 - Tienda: sin reservas, **se lo lleva quien pague primero** (el par se aparta al subir el comprobante). Pago con QR + comprobante; el personal aprueba o rechaza (rechazo = pares vuelven al catálogo; al aprobar se registra la venta y se borra el comprobante).
 - Tres formas de entrega en la tienda (`modo`): `cochabamba` = recoger en paquetería (lista configurable, ej. MARKET B, Av. Heroínas entre Ayacucho y Junín), `tienda` = recoger en nuestra tienda/domicilio (`configuracion.recojo_tienda`; la dirección exacta solo la ve el cliente que ya pagó; CI opcional; la venta queda como "Recojo en punto"), `envio` = encomienda a otro departamento. No hay envíos al extranjero.
+- **Tecnología bajo pedido** (`productos.tipo = 'Tecnología'`, códigos T001…): no es única ni se bloquea; se compara por `prov_codigo`; precio = costo + margen, redondeado hacia arriba (lo calcula la base). En la app: `db.products` = solo tenis, `db.tec` = tecnología, `db.todos` = ambos. Carrito mixto = dos pedidos. No se aprueba el pago sin confirmar con el proveedor. El cliente nunca ve costo, margen ni código del proveedor.
+- Productos por link (Proveedor → Agregar por link): `netlify.toml` reenvía `/digicorp-producto/*` a la ficha pública de Digicorp (solo código, nombre, descripción y fotos). El precio y el stock no son públicos: los escribe el personal. No pedir ni guardar la cuenta de Digicorp.
 - WhatsApp de contacto: 62035357. Textos de la tienda cortos.
 
 ## Antes de entregar

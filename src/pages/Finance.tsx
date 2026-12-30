@@ -13,7 +13,7 @@ export function Finance({ db, m, setModal, userName, actions }) {
     ...db.lots.map((l) => ({ id: l.id, fecha: l.fecha, tipo: "Inversión", concepto: `Compra ${l.nombre}`, categoria: "Compra de mercadería", monto: lotTotal(l), metodo: "—", socio: l.socio, auto: true })),
   ].filter((x) => tab === "todos" || x.tipo === tab).sort((a, b) => b.fecha.localeCompare(a.fecha));
   const cats = GASTO_CATS.map((c) => ({ name: c, value: sum(db.expenses.filter((e) => !e.anulado && e.categoria === c), (e) => e.monto) })).filter((x) => x.value > 0);
-  const Row = ({ l, v, strong, minus, tone }) => <div className={`flex justify-between py-1.5 ${strong ? "font-semibold border-t border-slate-200 mt-1 pt-2" : ""} ${tone || ""}`}><span>{minus && "− "}{l}</span><span className="vx-num">{bs(v)}</span></div>;
+  const Row = ({ l, v, strong, minus, tone }: any) => <div className={`flex justify-between py-1.5 ${strong ? "font-semibold border-t border-slate-200 mt-1 pt-2" : ""} ${tone || ""}`}><span>{minus && "− "}{l}</span><span className="vx-num">{bs(v)}</span></div>;
   return (
     <div>
       <PageHead title="Finanzas" route="/finanzas" desc="Resultado, caja y capital se calculan por separado para no mezclar conceptos.">
@@ -23,10 +23,10 @@ export function Finance({ db, m, setModal, userName, actions }) {
       <div className="grid lg:grid-cols-3 gap-4 mb-4">
         <Panel title="Estado de resultados" sub="¿Cuánto estamos ganando?">
           <div className="text-sm">
-            <Row l={`Ventas registradas (${m.paresVendidos} pares)`} v={m.ventas} />
-            <Row l="Costo de los pares vendidos" v={m.costoVendidas} minus />
+            <Row l={`Ventas registradas (${m.paresVendidos} pares${m.tecVendidos ? ` y ${m.tecVendidos} de tecnología` : ""})`} v={m.ventas} />
+            <Row l={m.tecVendidos ? "Costo de lo vendido" : "Costo de los pares vendidos"} v={m.costoVendidas} minus />
             {m.paresRegalo > 0 && <Row l={`Regalos: costo de fardo (${m.paresRegalo} pares)`} v={m.costoRegalos} minus />}
-            <Row l="Ganancia líquida" v={m.liquida} strong tone="text-purple-700" /><Row l="Gastos operativos" v={m.gastos} minus />{m.costoBajas > 0 && <Row l={`Pares dados de baja (${m.nBajas})`} v={m.costoBajas} minus />}<Row l="Otros ingresos" v={m.otros} />
+            <Row l="Ganancia líquida" v={m.liquida} strong tone="text-purple-700" />{m.tecVendidos > 0 && <div className="flex justify-between text-xs text-slate-500 pb-1"><span>De eso, por tecnología</span><span className="vx-num">{bs(m.tecGanancia)}</span></div>}<Row l="Gastos operativos" v={m.gastos} minus />{m.costoBajas > 0 && <Row l={`Pares dados de baja (${m.nBajas})`} v={m.costoBajas} minus />}<Row l="Otros ingresos" v={m.otros} />
             <Row l="Ganancia después de gastos" v={m.neta} strong tone="text-purple-700" />
           </div>
         </Panel>

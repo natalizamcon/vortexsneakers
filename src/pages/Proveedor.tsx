@@ -1,0 +1,431 @@
+// Panel "Proveedor" (admin e inventario): subir la lista de Digicorp, comparar precios y stock,
+// poner márgenes y aplicar los cambios a la tienda. También "Subir fotos en grupo".
+import { useState, useMemo, useRef } from "react";
+import { Upload, FileSpreadsheet, RotateCcw, Images, Search, AlertTriangle, CheckCircle2, X, Trash2, ChevronDown, Star, Download, Link2 } from "lucide-react";
+import { Btn, Field, Input, Select, Modal, Note, ProductPhoto, Spinner, useBusy, inputCls } from "../components/ui";
+import { bs0, bs, ftime, norm, exportarCSV } from "../lib/utils";
+import { precioVenta, leerArchivo, detectarColumnas, leerProductos, comparar, asignarFoto, codigosDeLinks, leerLink, elegirSubcategoria, normCodigo, aNumero, ESTADO_TXT } from "../lib/proveedor";
+import type { Estado } from "../lib/proveedor";
+
+const TONO: Record<Estado, string> = {
+  sube: "bg-orange-50 text-orange-700", baja: "bg-green-50 text-green-700", nuevo: "bg-cyan-50 text-cyan-700", agotado: "bg-purple-50 text-purple-700",
+  vuelve: "bg-green-50 text-green-700", igual: "bg-slate-100 text-slate-500", falta: "bg-amber-50 text-amber-800", sinprecio: "bg-rose-50 text-rose-700",
+};
+const FILTROS: [string, string][] = [["todos", "Todos"], ["sube", "Subió"], ["baja", "Bajó"], ["nuevo", "Nuevo"], ["agotado", "Agotado"], ["vuelve", "Volvió a haber"], ["falta", "No vino en la lista"], ["sinprecio", "Sin precio"]];
+/** Número escrito a mano dentro de un rango; vacío o mal escrito → null */
+const enRango = (v, min, max) => { const n = Number(String(v ?? "").replace(",", ".")); return String(v ?? "").trim() === "" || !Number.isFinite(n) ? null : Math.min(max, Math.max(min, n)); };
+
+function Encendido({ on, onClick, disabled = false, label }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={onClick} className={`relative w-11 h-[26px] rounded-full transition-colors disabled:opacity-40 ${on ? "bg-cyan-500" : "bg-slate-300"}`}>
+      <span className={`absolute top-[3px] w-5 h-5 rounded-full bg-white shadow transition-all ${on ? "left-[21px]" : "left-[3px]"}`} />
+    </button>
+  );
+}
+
+/** Zona para elegir o arrastrar archivos */
+function Zona({ onFiles, accept, multiple = false, children, disabled = false }) {
+  const [encima, setEncima] = useState(false);
+  return (
+    <label onDragOver={(e) => { e.preventDefault(); setEncima(true); }} onDragLeave={() => setEncima(false)}
+      onDrop={(e) => { e.preventDefault(); setEncima(false); const fs = Array.from(e.dataTransfer.files); if (fs.length && !disabled) onFiles(multiple ? fs : fs.slice(0, 1)); }}
+      className={`block flex-1 min-w-0 basis-64 rounded-2xl border-2 border-dashed p-4 text-center text-sm cursor-pointer transition-colors ${encima ? "border-purple-700 bg-purple-100" : "border-purple-400 bg-purple-50/50 hover:bg-purple-50"} ${disabled ? "opacity-50 pointer-events-none" : ""}`}>
+      {children}
+      <input type="file" className="sr-only" accept={accept} multiple={multiple} disabled={disabled} onChange={(e) => { const fs = Array.from(e.target.files || []); e.target.value = ""; if (fs.length) onFiles(fs); }} />
+    </label>
+  );
+}
+
+export function Proveedor({ db, actions, toast, setModal }) {
+  const cfg = db.config;
+  const inicial = { margen: String(cfg.tecMargen), redondeo: cfg.tecRedondeo, dias: String(cfg.tecDias) };
+  const [gen, setGen] = useState(inicial);
+  const [archivo, setArchivo] = useState(null); // { nombre, filas, titulos, columnas }
+  const [edits, setEdits] = useState({}); // por código del proveedor: { margen, enTienda, subcategoria }
+  const [filtro, setFiltro] = useState("todos");
+  const [q, setQ] = useState("");
+  const [tope, setTope] = useState(60);
+  const [estado, setEstado] = useState("");
+  const [resumen, setResumen] = useState(null);
+  const [fotosGrupo, setFotosGrupo] = useState(false);
+  const [porLink, setPorLink] = useState(false);
+  const [busy, run] = useBusy();
+  const margenGen = enRango(gen.margen, 0, 500) ?? cfg.tecMargen;
+  const subs = cfg.tecSubcategorias;
+
+  const leido = useMemo(() => (archivo && archivo.columnas.codigo >= 0 && archivo.columnas.precio >= 0 ? leerProductos(archivo.filas, archivo.titulos, archivo.columnas) : null), [archivo]);
+  const filas = useMemo(() => comparar(leido ? leido.lista : null, db.tec, subs).map((f) => {
+    const e: any = edits[f.clave] || {};
+    const margen = e.margen !== undefined ? enRango(e.margen, 0, 500) : f.margen;
+    const enTienda = e.enTienda ?? f.enTienda;
+    const precio = f.costo == null ? null : precioVenta(f.costo, margen ?? margenGen, gen.redondeo);
+    // Los productos nuevos agotados o sin precio no se guardan
+    const guardable = f.costo != null && (!!f.id || !f.agotado);
+    return { ...f, margen, margenTxt: e.margen !== undefined ? e.margen : f.margen == null ? "" : String(f.margen), enTienda, subcategoria: e.subcategoria ?? f.subcategoria, precio, gana: precio == null ? null : precio - f.costo, guardable, visible: guardable && enTienda && !f.agotado };
+  }), [leido, db.tec, subs, edits, margenGen, gen.redondeo]);
+
+  const cuenta = (k) => filas.filter((f) => f.estado === k).length;
+  const visibles = filas.filter((f) => f.visible);
+  const ganancia = visibles.reduce((a, f) => a + f.gana, 0);
+  const lista = filas.filter((f) => (filtro === "todos" || f.estado === filtro) && norm(`${f.nombre} ${f.codigo} ${f.interno} ${f.subcategoria}`).includes(norm(q)));
+  const hayCambios = !!leido || Object.keys(edits).length > 0 || JSON.stringify(gen) !== JSON.stringify(inicial);
+  const editar = (clave, cambio) => { setResumen(null); setEdits((e) => ({ ...e, [clave]: { ...e[clave], ...cambio } })); };
+
+  const abrir = (fs) => run(async () => {
+    try {
+      const datos = await leerArchivo(fs[0]);
+      setArchivo({ nombre: fs[0].name, filas: datos, ...detectarColumnas(datos) });
+      setFiltro("todos"); setResumen(null); setTope(60);
+    } catch (e) { toast(e?.message && !/zip|xml|undefined/i.test(e.message) ? e.message : "No se pudo leer el archivo. Guárdalo otra vez como .xlsx o CSV.", "err"); }
+  });
+  const descartar = () => { setArchivo(null); setEdits({}); setGen(inicial); setFiltro("todos"); setResumen(null); };
+  const aplicar = () => run(async () => {
+    const enviar = filas.filter((f) => f.guardable);
+    // Freno: si casi todo sale agotado, lo más probable es que la columna de stock esté mal elegida
+    const mios = filas.filter((f) => f.id && f.estado !== "falta"), agotados = mios.filter((f) => f.agotado);
+    if (leido && mios.length >= 4 && agotados.length > mios.length / 2 && !confirm(`${agotados.length} de tus ${mios.length} productos quedarían agotados y ocultos. ¿Está bien elegida la columna de stock?`)) return;
+    const r = await actions.aplicarProveedor(enviar, { margen: margenGen, redondeo: gen.redondeo, dias: Math.round(enRango(gen.dias, 1, 60) ?? cfg.tecDias) }, setEstado);
+    if (!r) return;
+    setGen((g) => ({ ...g, margen: String(margenGen), dias: String(Math.round(enRango(g.dias, 1, 60) ?? cfg.tecDias)) }));
+    setResumen({ ...r, visibles: visibles.length, ganancia });
+    setArchivo(null); setEdits({}); setFiltro("todos");
+    toast("Listo: la tienda ya tiene los cambios.");
+  });
+
+  return (
+    <div className="space-y-4 max-w-6xl">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <h1 className="vx-d text-2xl sm:text-3xl font-extrabold text-slate-900 leading-tight">Actualizar desde Digicorp</h1>
+          <p className="text-sm text-slate-500 mt-1">{cfg.tecActualizado ? `Última actualización: ${ftime(cfg.tecActualizado)}` : "Todavía no subiste ninguna lista"} · {db.tec.length} producto{db.tec.length === 1 ? "" : "s"} de tecnología</p>
+        </div>
+        <div className="grid grid-cols-2 sm:flex gap-2">
+          <Btn variant="outline" className="h-11" disabled={!db.tec.length} onClick={() => setFotosGrupo(true)}><Images size={16} className="shrink-0" /> <span>Subir fotos<span className="hidden sm:inline"> en grupo</span></span></Btn>
+          <Btn className="h-11 font-bold" disabled={busy} onClick={() => { setResumen(null); setPorLink(true); }}><Link2 size={16} /> Agregar por link</Btn>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+        {[[cuenta("sube"), "Subieron de precio", "text-orange-700"], [cuenta("nuevo"), "Productos nuevos", "text-cyan-700"], [filas.filter((f) => f.id && f.agotado).length, "Agotados (se ocultan)", "text-purple-700"]].map(([n, t, c]) => (
+          <div key={t} className="bg-white rounded-2xl border border-slate-200 px-4 py-3.5"><div className={`vx-d vx-num text-2xl sm:text-3xl font-extrabold leading-tight ${c}`}>{n}</div><div className="text-xs sm:text-sm text-slate-500">{t}</div></div>
+        ))}
+        <div className="bg-slate-900 rounded-2xl px-4 py-3.5"><div className="vx-d vx-num text-2xl sm:text-3xl font-extrabold leading-tight text-cyan-500">{bs0(ganancia)}</div><div className="text-xs sm:text-sm text-slate-300">Ganarías vendiendo 1 de cada producto visible</div></div>
+      </div>
+
+      <section className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 space-y-4">
+        <div className="flex flex-wrap items-stretch sm:items-end gap-3">
+          <Zona onFiles={abrir} accept=".xlsx,.csv,.txt,.tsv" disabled={busy}>
+            {archivo ? <><FileSpreadsheet size={20} className="mx-auto text-purple-700 mb-1" /><b className="text-purple-700 break-all">{archivo.nombre}</b><br />Toca para subir otra lista</>
+              : <><Upload size={20} className="mx-auto text-purple-700 mb-1" /><b className="text-purple-700">Subir lista del proveedor</b><br />Excel (.xlsx) o CSV. Tócalo o arrastra el archivo.</>}
+          </Zona>
+          <div className="grid grid-cols-3 gap-2 w-full sm:w-auto sm:max-w-sm items-end">
+            <Field label="Margen general (%)"><Input type="number" min="0" max="500" inputMode="decimal" value={gen.margen} onChange={(e) => setGen({ ...gen, margen: e.target.value })} /></Field>
+            <Field label="Redondear a"><Select value={gen.redondeo} onChange={(e) => setGen({ ...gen, redondeo: Number(e.target.value) })} options={[1, 5, 10].map((n) => ({ value: n, label: `Bs ${n}` }))} /></Field>
+            <Field label="Días de entrega"><Input type="number" min="1" max="60" inputMode="numeric" value={gen.dias} onChange={(e) => setGen({ ...gen, dias: e.target.value })} /></Field>
+          </div>
+        </div>
+        {!archivo && !db.tec.length && (
+          <div className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600 flex flex-wrap items-center justify-between gap-2">
+            <span>¿No tienes lista? Usa <b>Agregar por link</b>. Si la tienes: una fila por producto, con código, nombre, descripción, precio, stock y enlaces de fotos (varios separados con |).</span>
+            <Btn size="sm" variant="outline" onClick={() => exportarCSV("lista-proveedor-ejemplo", [{ Código: "TF-T23-YW", Nombre: "Audífonos inalámbricos", Descripción: "Bluetooth 5.3 · 30 h", Subcategoría: "Audio", Precio: 232, "Stock CB Pacata": 4, "Stock CB Hipódromo": 0, Fotos: "https://ejemplo.com/1.jpg|https://ejemplo.com/2.jpg" }])}><Download size={14} /> Descargar ejemplo</Btn>
+          </div>
+        )}
+
+        {archivo && <ElegirColumnas archivo={archivo} setArchivo={setArchivo} leido={leido} />}
+
+        {resumen && <Resumen r={resumen} onCerrar={() => setResumen(null)} onFotos={() => setFotosGrupo(true)} />}
+
+        {filas.length > 0 && (
+          <>
+            <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+              <div className="flex gap-1.5 overflow-x-auto vx-noscroll sm:flex-wrap flex-1 min-w-0">
+                {FILTROS.filter(([k]) => ["todos", "sube", "baja", "nuevo", "agotado"].includes(k) || cuenta(k)).map(([k, l]) => (
+                  <button key={k} onClick={() => { setFiltro(k); setTope(60); }} aria-pressed={filtro === k} className={`shrink-0 rounded-lg px-3 py-2 text-[13px] font-semibold ${filtro === k ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"}`}>{l}{k !== "todos" && cuenta(k) ? ` (${cuenta(k)})` : ""}</button>
+                ))}
+              </div>
+              <div className="relative sm:w-56"><Search size={15} className="absolute left-3 top-2.5 text-slate-400 pointer-events-none" /><input className={inputCls + " pl-9"} placeholder="Buscar producto o código" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar en la lista" /></div>
+            </div>
+
+            <div>
+              <div className={`hidden sm:grid ${COLS} gap-3 px-2 pb-2 text-xs font-semibold text-slate-500 border-b border-slate-200`}><span>Producto</span><span>Proveedor</span><span>Margen</span><span>Tu precio</span><span>Ganas Bs</span><span>En tienda</span></div>
+              {lista.slice(0, tope).map((f) => <Fila key={f.clave} f={f} margenGen={margenGen} subs={subs} editar={editar} abrirFicha={() => setModal({ type: "tec", id: f.id })} />)}
+              {!lista.length && <p className="py-8 text-center text-sm text-slate-500">No hay productos con ese filtro.</p>}
+              {lista.length > tope && <Btn variant="outline" className="w-full mt-3" onClick={() => setTope(tope + 100)}><ChevronDown size={15} /> Ver más ({lista.length - tope})</Btn>}
+            </div>
+          </>
+        )}
+
+        {(hayCambios || busy) && (
+          <div className="sticky bottom-20 lg:bottom-2 z-10 flex flex-wrap items-center justify-end gap-2 rounded-xl bg-white border border-slate-200 shadow-lg p-2.5">
+            <span className="flex-1 min-w-40 text-sm text-slate-600 flex items-center gap-2" aria-live="polite">{estado ? <><Spinner /> {estado} No cierres esta página.</> : `${visibles.length} producto${visibles.length === 1 ? "" : "s"} se verá${visibles.length === 1 ? "" : "n"} en la tienda.`}</span>
+            <Btn variant="outline" className="h-11" disabled={busy} onClick={descartar}>Descartar</Btn>
+            <Btn className="h-11 font-bold" disabled={busy || (!!archivo && !leido)} onClick={aplicar}>{busy ? <Spinner /> : <CheckCircle2 size={16} />} Aplicar cambios a la tienda</Btn>
+          </div>
+        )}
+      </section>
+      {porLink && <LinksModal db={db} actions={actions} toast={toast} onClose={() => setPorLink(false)} onListo={(r) => { setPorLink(false); setResumen(r); }} />}
+      {fotosGrupo && <FotosGrupoModal db={db} actions={actions} onClose={() => setFotosGrupo(false)} />}
+    </div>
+  );
+}
+
+const COLS = "sm:grid-cols-[minmax(0,1fr)_110px_130px_90px_80px_70px]";
+
+function Fila({ f, margenGen, subs, editar, abrirFicha }) {
+  const bloqueado = !f.guardable || f.agotado;
+  const L = ({ children }) => <span className="sm:hidden block text-[11px] font-semibold text-slate-500">{children}</span>;
+  return (
+    <div className={`grid grid-cols-2 ${COLS} gap-x-3 gap-y-2 items-center px-1 sm:px-2 py-3 border-b border-slate-200 text-sm ${bloqueado && !f.id ? "opacity-60" : ""}`}>
+      <div className="col-span-2 sm:col-span-1 min-w-0">
+        {f.id ? <button className="font-bold text-left text-slate-900 hover:text-purple-700 hover:underline break-words" onClick={abrirFicha}>{f.nombre}</button> : <span className="font-bold text-slate-900 break-words">{f.nombre}</span>}
+        <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+          <span className="text-xs text-slate-500">{f.interno ? `${f.interno} · ` : ""}{f.codigo}</span>
+          <span className={`text-[11px] font-bold rounded-md px-2 py-0.5 ${TONO[f.estado]}`}>{ESTADO_TXT[f.estado]}</span>
+          {f.guardable && <select value={f.subcategoria} onChange={(e) => editar(f.clave, { subcategoria: e.target.value })} aria-label={`Subcategoría de ${f.nombre}`} className={`text-xs rounded-md border bg-white px-1 py-0.5 max-w-36 ${f.subcategoria ? "border-slate-200 text-slate-600" : "border-amber-300 text-amber-800"}`}>
+            {!f.subcategoria && <option value="">Elige subcategoría</option>}
+            {[...new Set([...subs, f.subcategoria].filter(Boolean))].map((s: string) => <option key={s} value={s}>{s}</option>)}
+          </select>}
+          {f.id && !f.nFotos && !f.fotos.length && <span className="text-[11px] text-amber-700">Sin foto</span>}
+        </div>
+      </div>
+      <div className="vx-num"><L>Proveedor</L>{f.costo == null ? "—" : <>{f.antes != null && f.antes !== f.costo && <span className="text-xs text-slate-500 line-through mr-1">{bs(f.antes)}</span>}{bs(f.costo)}</>}</div>
+      <div><L>Margen</L>
+        <div className="flex items-center gap-1">
+          <input type="number" min="0" max="500" inputMode="decimal" value={f.margenTxt} placeholder={String(margenGen)} disabled={!f.guardable} onChange={(e) => editar(f.clave, { margen: e.target.value })} aria-label={`Margen de ${f.nombre}`}
+            className={`w-[72px] h-10 rounded-lg border px-2 text-right text-base disabled:opacity-50 focus:outline-none focus:border-cyan-500 ${f.margen != null ? "border-purple-700 bg-purple-50 font-bold" : "border-slate-300"}`} /><span>%</span>
+          {f.margen != null && <button onClick={() => editar(f.clave, { margen: "" })} className="w-8 h-8 rounded-lg bg-slate-100 grid place-items-center text-slate-600" aria-label="Volver al margen general" title="Volver al margen general"><RotateCcw size={14} /></button>}
+        </div>
+        {f.guardable && <span className={`block text-[11px] mt-0.5 ${f.margen != null ? "text-purple-700 font-bold" : "text-slate-500"}`}>{f.margen != null ? "Propio" : "General"}</span>}
+      </div>
+      <div className="vx-num font-bold"><L>Tu precio</L>{f.precio == null ? "—" : bs0(f.precio)}</div>
+      <div className="vx-num font-bold text-green-700"><L>Ganas Bs</L>{f.gana == null ? "—" : `+${bs(f.gana).replace(/,00$/, "")}`}</div>
+      <div className="col-span-2 sm:col-span-1 flex items-center justify-between"><L>En tienda</L><Encendido on={f.visible} disabled={bloqueado} label={`Mostrar ${f.nombre} en la tienda`} onClick={() => editar(f.clave, { enTienda: !f.enTienda })} /></div>
+    </div>
+  );
+}
+
+/** Qué columna del archivo es cada dato */
+function ElegirColumnas({ archivo, setArchivo, leido }) {
+  const { filas, titulos, columnas: c } = archivo;
+  const ancho = Math.max(...filas.slice(0, 50).map((f) => f.length));
+  const nombre = (i) => String(filas[titulos][i] ?? "").trim() || `Columna ${i + 1}`;
+  const cols = Array.from({ length: ancho }, (_, i) => i).filter((i) => filas.slice(titulos, titulos + 50).some((f) => String(f[i] ?? "") !== ""));
+  const ejemplo = (i) => (i < 0 ? "" : String(filas.slice(titulos + 1).find((f) => String(f[i] ?? "") !== "")?.[i] ?? ""));
+  const poner = (k, v) => setArchivo({ ...archivo, columnas: { ...c, [k]: v } });
+  const uno = (k, label, obligatorio = false) => (
+    <Field key={k} label={label + (obligatorio ? " *" : "")} hint={c[k] >= 0 ? `Ej.: ${ejemplo(c[k]).slice(0, 40)}` : obligatorio ? "Elige la columna" : "Opcional"}>
+      <Select value={c[k]} onChange={(e) => poner(k, Number(e.target.value))} options={[{ value: -1, label: "— Ninguna —" }, ...cols.map((i) => ({ value: i, label: nombre(i) }))]} />
+    </Field>
+  );
+  const varias = (k, label, ayuda) => (
+    <div>
+      <div className="text-xs font-medium text-slate-600 mb-1">{label}</div>
+      <div className="flex flex-wrap gap-1.5">{cols.map((i) => { const on = c[k].includes(i); return <button key={i} type="button" aria-pressed={on} onClick={() => poner(k, on ? c[k].filter((x) => x !== i) : [...c[k], i])} className={`text-xs rounded-full border px-2.5 py-1.5 font-medium ${on ? "bg-purple-700 border-purple-700 text-white" : "bg-white border-slate-300 text-slate-600"}`}>{nombre(i)}</button>; })}</div>
+      <p className="text-xs text-slate-500 mt-1">{ayuda}</p>
+    </div>
+  );
+  const soloCbba = c.stock.length > 0 && c.stock.every((i) => /pacata|hipodromo|cochabamba|cbba|\bcb\b/.test(norm(nombre(i))));
+  return (
+    <details open className="rounded-xl border border-slate-200 p-3">
+      <summary className="cursor-pointer text-sm font-semibold text-slate-900">Revisa las columnas de tu archivo</summary>
+      <div className="mt-3 space-y-4">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">{uno("codigo", "Código del proveedor", true)}{uno("nombre", "Nombre")}{uno("descripcion", "Descripción")}{uno("precio", "Precio (Bs)", true)}{uno("subcategoria", "Subcategoría")}</div>
+        {varias("stock", "Stock en Cochabamba", "Marca CB Pacata y CB Hipódromo: se suman. Si dan 0, el producto queda agotado.")}
+        {varias("fotos", "Fotos (enlaces)", "Puede ser una o varias columnas. Varias fotos en una celda van separadas con |.")}
+        {!c.stock.length && <Note tone="rose">No elegiste la columna de stock: todos saldrían como agotados.</Note>}
+        {c.stock.length > 0 && !soloCbba && <Note tone="rose">Revisa que “{c.stock.map(nombre).join(", ")}” sea el stock de Cochabamba y no el de otra ciudad.</Note>}
+        {leido && <p className="text-xs text-slate-600"><b>{leido.lista.length}</b> productos leídos.{leido.sinCodigo > 0 && ` ${leido.sinCodigo} fila(s) sin código no se usan.`}{leido.repetidos.length > 0 && ` Códigos repetidos (se usa el primero): ${[...new Set(leido.repetidos)].slice(0, 8).join(", ")}.`}</p>}
+      </div>
+    </details>
+  );
+}
+
+function Resumen({ r, onCerrar, onFotos }) {
+  return (
+    <div className="rounded-xl bg-cyan-50 border border-cyan-200 p-3 text-sm text-cyan-900 space-y-2">
+      <div className="flex items-start gap-2"><CheckCircle2 size={17} className="shrink-0 mt-0.5" />
+        <span className="flex-1"><b>Listo: {r.visibles} producto{r.visibles === 1 ? "" : "s"} {r.link ? "por link" : `visible${r.visibles === 1 ? "" : "s"}`} en la tienda.</b> {r.nuevos > 0 && `${r.nuevos} nuevo${r.nuevos === 1 ? "" : "s"}. `}{r.agotados > 0 && `${r.agotados} agotado${r.agotados === 1 ? "" : "s"} (ocultos). `}{r.copiadas > 0 && `${r.copiadas} foto${r.copiadas === 1 ? "" : "s"} copiada${r.copiadas === 1 ? "" : "s"}. `}Ganancia si vendes 1 de cada uno: {bs0(r.ganancia)}.</span>
+        <button onClick={onCerrar} aria-label="Cerrar aviso"><X size={16} /></button></div>
+      {r.fallidas.length > 0 && (
+        <div className="rounded-lg bg-white border border-amber-300 p-2.5 text-amber-900">
+          <div className="font-semibold flex items-center gap-1.5"><AlertTriangle size={15} /> {r.fallidas.length === 1 ? "1 foto no se pudo copiar" : `${r.fallidas.length} fotos no se pudieron copiar`}</div>
+          <ul className="mt-1.5 max-h-48 overflow-y-auto space-y-1 text-xs">{r.fallidas.map((x, i) => <li key={i}><b>{x.codigo}</b> {x.nombre}: {x.motivo}. <a href={x.url} target="_blank" rel="noreferrer" className="underline font-semibold">Abrir foto</a></li>)}</ul>
+          <p className="text-xs mt-2">Ábrelas, guárdalas con el código como nombre (ej.: <b>{r.fallidas[0].codigo}.jpg</b>) y súbelas todas juntas.</p>
+          <Btn size="sm" variant="outline" className="mt-2" onClick={onFotos}><Images size={14} /> Subir fotos en grupo</Btn>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Pegar links de Digicorp: trae código, nombre, descripción y fotos; el precio se escribe a mano */
+function LinksModal({ db, actions, toast, onClose, onListo }) {
+  const cfg = db.config;
+  const [texto, setTexto] = useState("");
+  const [filas, setFilas] = useState([]);
+  const [malos, setMalos] = useState([]);
+  const [estado, setEstado] = useState("");
+  const [busy, run] = useBusy();
+  const buscar = () => run(async () => {
+    const r = codigosDeLinks(texto);
+    setMalos(r.malos);
+    const nuevos = r.codigos.filter((c) => !filas.some((f) => f.clave === normCodigo(c)));
+    const faltan = nuevos.slice(0, 50), leidos = [];
+    if (nuevos.length > 50) toast("Se leen 50 links por vez. Los demás quedan en el cuadro.", "err");
+    let hechos = 0;
+    // De a 4 a la vez, para no cargar la página del proveedor
+    const cola = faltan.map((c, i) => [c, i] as [string, number]);
+    await Promise.all([0, 1, 2, 3].map(async () => {
+      while (cola.length) {
+        const [c, i] = cola.shift();
+        leidos[i] = await leerLink(c);
+        setEstado(`Leyendo ${++hechos} de ${faltan.length}…`);
+      }
+    }));
+    setEstado("");
+    setFilas((v) => [...v, ...leidos.map((d) => {
+      const p = db.tec.find((x) => normCodigo(x.provCodigo) === normCodigo(d.codigo));
+      return {
+        clave: normCodigo(d.codigo), id: p?.id || null, codigo: p?.provCodigo || d.codigo, interno: p?.codigo || "", nombre: p?.marca || d.nombre, descripcion: p?.descripcion || d.descripcion,
+        subcategoria: p?.subcategoria || elegirSubcategoria({ subcategoria: "", nombre: d.nombre, descripcion: d.descripcion }, cfg.tecSubcategorias),
+        fotos: d.fotos, nFotos: p?.fotos || 0, margen: p?.margen ?? null, dias: p?.diasEntrega ?? null, enTienda: p?.enTienda ?? true, agotado: false,
+        costoTxt: p ? String(p.provPrecio).replace(".", ",") : "", leido: d.ok,
+      };
+    }).filter((f, i, a) => !v.some((x) => x.clave === f.clave) && a.findIndex((x) => x.clave === f.clave) === i)]);
+    setTexto([...r.malos, ...nuevos.slice(50)].join("\n"));
+  });
+  const cambiar = (clave, c) => setFilas((v) => v.map((f) => (f.clave === clave ? { ...f, ...c } : f)));
+  const costoDe = (f) => { const n = aNumero(f.costoTxt); return n && n > 0 ? n : null; };
+  const listas = filas.filter((f) => costoDe(f) && f.nombre.trim());
+  const guardar = () => run(async () => {
+    const enviar = listas.map((f) => ({ ...f, costo: costoDe(f), nombre: f.nombre.trim() }));
+    const r = await actions.aplicarProveedor(enviar, { margen: cfg.tecMargen, redondeo: cfg.tecRedondeo, dias: cfg.tecDias }, setEstado);
+    if (!r) return;
+    toast(enviar.length === 1 ? "Listo: producto guardado." : `Listo: ${enviar.length} productos guardados.`);
+    onListo({ ...r, link: true, visibles: enviar.filter((f) => f.enTienda).length, ganancia: enviar.reduce((a, f) => a + precioVenta(f.costo, f.margen ?? cfg.tecMargen, cfg.tecRedondeo) - f.costo, 0) });
+  });
+  const cerrar = () => { if (!busy && (!filas.length || confirm("Los productos de esta ventana todavía no se guardaron. ¿Cerrar igual?"))) onClose(); };
+  return (
+    <Modal wide title="Agregar por link" onClose={cerrar} footer={<><Btn variant="ghost" disabled={busy} onClick={cerrar}>Cerrar</Btn><Btn disabled={busy || !filas.length || listas.length < filas.length} onClick={guardar}>{busy && filas.length ? <Spinner /> : <CheckCircle2 size={15} />} {busy && estado ? estado : `Agregar ${filas.length || ""} a la tienda`}</Btn></>}>
+      <Field label="Pega los links de Digicorp, uno por línea">
+        <textarea className={inputCls} rows={4} value={texto} disabled={busy} onChange={(e) => setTexto(e.target.value)} placeholder={"https://www.digicorp.com.bo/producto/TF-T23-YW\nhttps://www.digicorp.com.bo/producto/CCK02252"} />
+      </Field>
+      <Btn className="w-full h-11" variant={filas.length ? "outline" : "primary"} disabled={busy || !texto.trim()} onClick={buscar}>{busy ? <Spinner /> : <Search size={15} />} {busy && estado ? estado : "Buscar productos"}</Btn>
+      {malos.length > 0 && <Note tone="rose">{malos.length === 1 ? "Este link no es" : "Estos links no son"} de un producto de Digicorp: <span className="break-all">{malos.join(", ")}</span></Note>}
+      {filas.length > 0 && <Note>Escribe el <b>precio del proveedor</b> que ves con tu cuenta de Digicorp y revisa que haya stock en Cochabamba: el link no trae esos dos datos.</Note>}
+      {filas.map((f) => {
+        const costo = costoDe(f), precio = costo ? precioVenta(costo, f.margen ?? cfg.tecMargen, cfg.tecRedondeo) : null;
+        return (
+          <div key={f.clave} className="rounded-xl border border-slate-200 p-3 space-y-3">
+            <div className="flex gap-3 items-start">
+              <div className="w-16 h-16 rounded-lg overflow-hidden shrink-0 border border-slate-100 bg-white">{f.fotos[0] ? <img src={f.fotos[0]} alt="" className="w-full h-full object-contain" /> : <ProductPhoto p={{ esTec: true, subcategoria: f.subcategoria, marca: f.nombre, photos: [] }} />}</div>
+              <div className="flex-1 min-w-0">
+                {f.id ? <div className="text-sm font-bold text-slate-900 break-words">{f.nombre}</div> : <Input value={f.nombre} maxLength={160} aria-label={`Nombre de ${f.codigo}`} placeholder="Escribe el nombre" onChange={(e) => cambiar(f.clave, { nombre: e.target.value })} />}
+                <div className="text-xs text-slate-500 mt-1 break-all">{f.codigo} · {f.fotos.length} foto{f.fotos.length === 1 ? "" : "s"}{f.id ? ` · Ya lo tienes (${f.interno}): se actualiza el precio` : ""}</div>
+                {!f.leido && <div className="text-xs text-amber-800 mt-1">No se encontró en Digicorp. Revisa el link{f.id ? "." : ", o escribe tú el nombre."}</div>}
+              </div>
+              <button disabled={busy} onClick={() => setFilas((v) => v.filter((x) => x.clave !== f.clave))} className="w-9 h-9 grid place-items-center text-slate-400 hover:text-rose-600 shrink-0" aria-label={`Quitar ${f.codigo}`}><X size={16} /></button>
+            </div>
+            {f.descripcion && <p className="text-xs text-slate-500 line-clamp-2">{f.descripcion}</p>}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 items-end">
+              <Field label="Precio del proveedor (Bs)"><Input inputMode="decimal" value={f.costoTxt} aria-label={`Precio del proveedor de ${f.codigo}`} placeholder="Ej.: 232" onChange={(e) => cambiar(f.clave, { costoTxt: e.target.value })} /></Field>
+              <Field label="Subcategoría"><Select value={f.subcategoria} onChange={(e) => cambiar(f.clave, { subcategoria: e.target.value })} options={[{ value: "", label: "— Elige —" }, ...[...new Set<string>([...cfg.tecSubcategorias, f.subcategoria].filter(Boolean))].map((s) => ({ value: s, label: s }))]} /></Field>
+              <div className="col-span-2 sm:col-span-1 rounded-lg bg-slate-900 text-white px-3 py-2 text-sm flex justify-between gap-2"><span>Tu precio <b>{precio ? bs0(precio) : "—"}</b></span>{precio && <span className="text-cyan-300 font-semibold">+{bs0(precio - costo)}</span>}</div>
+            </div>
+          </div>
+        );
+      })}
+    </Modal>
+  );
+}
+
+/** Subir muchas fotos: cada una se asigna sola por el código del proveedor en su nombre */
+function FotosGrupoModal({ db, actions, onClose }) {
+  const [files, setFiles] = useState([]);
+  const [estado, setEstado] = useState("");
+  const [fin, setFin] = useState(null);
+  const [busy, run] = useBusy();
+  const { grupos, sinDueno } = useMemo(() => {
+    const g = new Map(), sin = [];
+    files.forEach((file) => {
+      const a = asignarFoto(file.name, db.tec);
+      if (!a) { sin.push(file); return; }
+      if (!g.has(a.p.id)) g.set(a.p.id, { p: a.p, fotos: [] });
+      g.get(a.p.id).fotos.push({ file, orden: a.orden });
+    });
+    g.forEach((x) => x.fotos.sort((a, b) => a.orden - b.orden || a.file.name.localeCompare(b.file.name)));
+    return { grupos: [...g.values()], sinDueno: sin };
+  }, [files, db.tec]);
+  const n = grupos.reduce((a, x) => a + x.fotos.length, 0);
+  const agregar = (fs) => { setFin(null); setFiles((v) => [...v, ...fs.filter((f) => !v.some((x) => x.name === f.name && x.size === f.size))]); };
+  const subir = () => run(async () => {
+    const r = await actions.subirFotosGrupo(grupos.flatMap((x) => x.fotos.map((f) => ({ p: x.p, file: f.file }))), setEstado);
+    setFin(r); setFiles([]);
+  });
+  const cerrar = () => { if (!busy) onClose(); };
+  return (
+    <Modal wide title="Subir fotos en grupo" onClose={cerrar} footer={<><Btn variant="ghost" disabled={busy} onClick={cerrar}>Cerrar</Btn><Btn disabled={busy || !n} onClick={subir}>{busy ? <Spinner /> : <Upload size={15} />} {estado || `Subir ${n || ""} foto${n === 1 ? "" : "s"}`}</Btn></>}>
+      <div className="flex"><Zona onFiles={agregar} accept="image/*" multiple disabled={busy}><Images size={22} className="mx-auto text-purple-700 mb-1" /><b className="text-purple-700">Arrastra aquí tus fotos o tócalo para elegirlas</b><br />El nombre debe ser el código del proveedor: <b>TF-T23-YW.jpg</b>. Para la segunda foto: <b>TF-T23-YW-2.jpg</b>.</Zona></div>
+      {fin && <Note tone={fin.fallidas.length ? "rose" : "teal"}>{fin.n} foto{fin.n === 1 ? "" : "s"} subida{fin.n === 1 ? "" : "s"}.{fin.fallidas.length > 0 && ` No se pudieron subir: ${fin.fallidas.map((x) => `${x.archivo} (${x.motivo})`).join(", ")}.`}</Note>}
+      {sinDueno.length > 0 && <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"><b>{sinDueno.length === 1 ? "1 foto no coincide" : `${sinDueno.length} fotos no coinciden`} con ningún código</b> y no se {sinDueno.length === 1 ? "subirá" : "subirán"}. Cámbiales el nombre y agrégalas otra vez: <span className="break-all">{sinDueno.map((f) => f.name).join(", ")}</span></div>}
+      {grupos.length > 0 && <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+        {grupos.map(({ p, fotos }) => (
+          <div key={p.id} className="flex items-center gap-3 p-2.5">
+            <div className="w-12 h-12 rounded-lg overflow-hidden shrink-0"><ProductPhoto p={p} /></div>
+            <div className="flex-1 min-w-0 text-sm"><div className="font-semibold truncate">{p.marca}</div><div className="text-xs text-slate-500 break-all">{p.provCodigo} · {fotos.map((f) => f.file.name).join(", ")}</div>{p.fotos > 0 && <div className="text-xs text-amber-700">Ya tiene {p.fotos} foto{p.fotos === 1 ? "" : "s"}: estas se agregan al final.</div>}</div>
+            <span className="text-xs font-semibold text-cyan-700 shrink-0">{fotos.length} foto{fotos.length === 1 ? "" : "s"}</span>
+          </div>
+        ))}
+      </div>}
+    </Modal>
+  );
+}
+
+/** Ficha de un producto de tecnología: datos y fotos */
+export function TecModal({ db, id, actions, onClose }) {
+  const p = db.tec.find((x) => x.id === id);
+  const [t, setT] = useState(() => (p ? { codigo: p.provCodigo, nombre: p.marca, descripcion: p.descripcion, subcategoria: p.subcategoria, costo: String(p.provPrecio), margen: p.margen == null ? "" : String(p.margen), dias: p.diasEntrega == null ? "" : String(p.diasEntrega), enTienda: p.enTienda, agotado: p.agotado } : null));
+  const [busy, run] = useBusy();
+  const entrada = useRef(null);
+  if (!p || !t) return null;
+  const costo = enRango(t.costo, 0, 1e7), margen = enRango(t.margen, 0, 500);
+  const precio = costo ? precioVenta(costo, margen ?? db.config.tecMargen, db.config.tecRedondeo) : 0;
+  const set = (k) => (e) => setT({ ...t, [k]: e.target.value });
+  const portada = (f) => run(async () => { await actions.reorderPhotos(p.id, [f.id, ...p.photos.filter((x) => x.id !== f.id).map((x) => x.id)], true); });
+  return (
+    <Modal wide title={`${p.codigo} · ${p.marca}`} onClose={onClose} footer={<>
+      <Btn variant="danger" className="mr-auto" disabled={busy} onClick={() => run(async () => { if (confirm(`¿Eliminar ${p.marca}? Si ya tuvo pedidos, solo se oculta.`) && await actions.eliminarTec(p)) onClose(); })}><Trash2 size={15} /> Eliminar</Btn>
+      <Btn variant="ghost" onClick={onClose}>Cerrar</Btn>
+      <Btn disabled={busy || !t.nombre.trim() || !t.codigo.trim() || !costo} onClick={() => run(async () => { if (await actions.guardarTec(p.id, { ...t, costo, margen, dias: t.dias === "" ? "" : Math.round(enRango(t.dias, 1, 60)) })) onClose(); })}>{busy ? <Spinner /> : null} Guardar</Btn></>}>
+      <div>
+        <div className="text-xs font-semibold text-slate-700 mb-1.5">Fotos ({p.fotos}) · la primera es la portada</div>
+        <div className="flex flex-wrap gap-2">
+          {p.photos.map((f, i) => (
+            <div key={f.id} className="relative w-20 h-20 rounded-lg overflow-hidden border border-slate-200 bg-white">
+              <img src={f.url} alt={`Foto ${i + 1}`} className="w-full h-full object-contain" />
+              <button disabled={busy} onClick={() => run(async () => { if (confirm("¿Eliminar esta foto?")) await actions.deletePhoto(f, p.codigo); })} className="absolute top-0.5 right-0.5 w-6 h-6 rounded-full bg-slate-900/70 text-white grid place-items-center" aria-label={`Eliminar foto ${i + 1}`}><X size={13} /></button>
+              {i > 0 && <button disabled={busy} onClick={() => portada(f)} className="absolute bottom-0.5 left-0.5 w-6 h-6 rounded-full bg-white/90 text-purple-700 grid place-items-center" aria-label={`Usar foto ${i + 1} como portada`} title="Usar como portada"><Star size={13} /></button>}
+            </div>
+          ))}
+          <button disabled={busy} onClick={() => entrada.current?.click()} className="w-20 h-20 rounded-lg border-2 border-dashed border-purple-400 text-purple-700 text-xs font-semibold grid place-items-center">{busy ? <Spinner /> : "+ Foto"}</button>
+          <input ref={entrada} type="file" accept="image/*" multiple className="sr-only" onChange={(e) => { const fs = Array.from(e.target.files || []); e.target.value = ""; if (fs.length) run(async () => { await actions.addPhotos(p.id, fs); }); }} />
+        </div>
+      </div>
+      <Field label="Nombre"><Input value={t.nombre} maxLength={160} onChange={set("nombre")} /></Field>
+      <Field label="Descripción"><textarea className={inputCls} rows={3} maxLength={2000} value={t.descripcion} onChange={set("descripcion")} /></Field>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+        <Field label="Código del proveedor"><Input value={t.codigo} onChange={set("codigo")} /></Field>
+        <Field label="Subcategoría"><Select value={t.subcategoria} onChange={set("subcategoria")} options={[{ value: "", label: "— Elige —" }, ...[...new Set([...db.config.tecSubcategorias, p.subcategoria].filter(Boolean))].map((s) => ({ value: s, label: s }))] as any} /></Field>
+        <Field label="Precio del proveedor (Bs)"><Input type="number" inputMode="decimal" value={t.costo} onChange={set("costo")} /></Field>
+        <Field label="Margen propio (%)" hint={`Vacío = general (${db.config.tecMargen}%)`}><Input type="number" inputMode="decimal" value={t.margen} placeholder={String(db.config.tecMargen)} onChange={set("margen")} /></Field>
+        <Field label="Días de entrega" hint={`Vacío = general (${db.config.tecDias})`}><Input type="number" inputMode="numeric" value={t.dias} placeholder={String(db.config.tecDias)} onChange={set("dias")} /></Field>
+        <div className="rounded-xl bg-slate-900 text-white px-3 py-2"><div className="text-xs text-slate-300">Tu precio</div><div className="vx-num text-lg font-extrabold">{precio ? bs0(precio) : "—"}</div><div className="text-xs text-cyan-300 font-semibold">{precio ? `Ganas ${bs(precio - costo)}` : ""}</div></div>
+      </div>
+      <div className="flex flex-wrap gap-x-6 gap-y-3 text-sm font-medium text-slate-700">
+        <span className="flex items-center gap-2"><Encendido on={t.enTienda} label="Mostrar en la tienda" onClick={() => setT({ ...t, enTienda: !t.enTienda })} /> Mostrar en la tienda</span>
+        <span className="flex items-center gap-2"><Encendido on={t.agotado} label="Agotado en el proveedor" onClick={() => setT({ ...t, agotado: !t.agotado })} /> Agotado en el proveedor</span>
+      </div>
+      {t.agotado && t.enTienda && <Note>Mientras esté agotado no se ve en la tienda. Vuelve solo cuando la lista traiga stock.</Note>}
+    </Modal>
+  );
+}

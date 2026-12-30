@@ -56,7 +56,7 @@ export function Inventory({ db, setDrawer, setModal, toast, actions, client, use
   const [visor, setVisor] = useState(null);
   const [sel, setSel] = useState(new Set());
   const marcas = ["Todas", ...new Set(db.products.map((p) => p.marca))];
-  const tallas = ["Todas", ...[...new Set(db.products.map((p) => p.talla))].sort((a, b) => a - b).map(String)];
+  const tallas = ["Todas", ...[...new Set<number>(db.products.map((p) => p.talla))].sort((a, b) => a - b).map(String)];
   const match = (p) => {
     const t = `${p.codigo} ${p.marca} ${p.modelo} ${p.color}`.toLowerCase();
     return t.includes(q.toLowerCase()) && (f.origen === "Todos" || p.origen === f.origen) && (f.talla === "Todas" || String(p.talla) === f.talla) && (f.marca === "Todas" || p.marca === f.marca) && (!f.max || p.precio <= Number(f.max));
@@ -89,7 +89,7 @@ export function Inventory({ db, setDrawer, setModal, toast, actions, client, use
       {selecting && <div className="mb-3"><Note>Toca los pares que quieras y luego elige abajo qué hacer: {can.inv ? <><b>Asignar QR</b> (por ejemplo, a todos los de un mismo precio)</> : null}{can.inv && can.admin ? " o " : ""}{can.admin ? <b>Eliminar</b> : null}.</Note></div>}
 
       <div className="flex gap-1 mb-3 overflow-x-auto vx-noscroll border-b border-slate-200 -mx-3 px-3 sm:mx-0 sm:px-0" role="tablist">
-        {TABS.map(([k, l, I]) => (
+        {TABS.map(([k, l, I]: any) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => cambiarTab(k)} className={`flex items-center gap-2 px-3 sm:px-4 py-2.5 text-sm whitespace-nowrap border-b-2 -mb-px ${tab === k ? "border-purple-700 text-purple-700 font-semibold" : "border-transparent text-slate-500 hover:text-slate-800"}`}>
             <I size={16} /><span className="sm:hidden">{k === "Vendido" ? "Historial" : l}</span><span className="hidden sm:inline">{l}</span><span className={`text-xs rounded-full px-2 py-0.5 ${tab === k ? "bg-purple-100 text-purple-700" : "bg-slate-100 text-slate-500"}`}>{count(k)}</span>
           </button>
@@ -188,7 +188,7 @@ export function Inventory({ db, setDrawer, setModal, toast, actions, client, use
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3">
           {list.map((p) => {
             const r = tab === "Reservado" && db.reservations.find((x) => x.productId === p.id && x.estado === "Activa");
-            const h = r ? (new Date(r.vence) - NOW) / 3600000 : 0;
+            const h = r ? (new Date(r.vence).getTime() - NOW) / 3600000 : 0;
             return (
               <ProductCard key={p.id} p={p} onZoom={() => setVisor(p)} selected={selecting ? sel.has(p.id) : undefined} onClick={() => (selecting ? alternar(p.id) : setDrawer(p.id))}>
                 {r && (

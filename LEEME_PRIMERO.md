@@ -232,3 +232,42 @@ Primero pega en Supabase el archivo `supabase/17_actualizacion_registro_facil.sq
 - **Registro en 3 datos:** nombre, correo y contraseña. Sin celular ni ciudad. La pestaña **Soy nuevo** sale primero.
 - El cliente puede agregar su **celular (opcional)** en **Mi cuenta**. Los clientes que no lo pongan no tendrán botón de WhatsApp en el sistema: los ves por su correo.
 - **Foto del detalle fija:** al abrir un tenis, la foto grande se ve **entera y quieta** (ya no queda a medio deslizar). Para ver las otras fotos: flechas a los lados, pasar el dedo o tocar las miniaturas. Abajo dice qué foto es (ej.: 2 / 5). Tocar la foto la amplía.
+
+## Tecnología bajo pedido (versión 30/12)
+
+Primero pega en Supabase el archivo `supabase/18_actualizacion_tecnologia.sql` (SQL Editor → New query → pegar todo → Run). Debe decir ✅. Incluye todo lo anterior.
+
+**Agregar productos por link (menú → Proveedor → Agregar por link):**
+1. Copia el link del producto en digicorp.com.bo y pégalo. Pueden ser varios, uno por línea.
+2. Toca **Buscar productos**: se traen el código, el nombre, la descripción y las fotos.
+3. Escribe el **precio del proveedor** que ves con tu cuenta de Digicorp y revisa que haya stock en Cochabamba. El link no trae esos dos datos.
+4. Toca **Agregar a la tienda**.
+
+- Para cambiar el precio de un producto que ya tienes, toca su nombre en la lista o pega otra vez su link.
+- Si se agota, toca su nombre y activa **Agotado en el proveedor**: se oculta de la tienda.
+
+**Cargar productos con una lista (menú → Proveedor):**
+1. Toca **Subir lista del proveedor** y elige tu Excel (.xlsx) o CSV.
+2. Revisa las columnas. En stock marca **CB Pacata** y **CB Hipódromo**: se suman. Si dan 0, el producto queda agotado y se oculta.
+3. Pon el margen general arriba. Si un producto necesita otro margen, escríbelo en su fila (la flecha ↺ vuelve al general).
+4. Elige con el interruptor qué se ve en la tienda.
+5. Toca **Aplicar cambios a la tienda**. Antes de eso no cambia nada.
+
+- Los productos se reconocen por el **código del proveedor**. El nombre que tú corrijas no se pisa.
+- Si un producto tuyo no viene en la lista, sale como “No vino en la lista” y **no se oculta solo**.
+- Los productos nuevos agotados o sin precio no se guardan.
+- Las fotos de los enlaces se copian solas, solo a productos sin fotos (hasta 8). Al final ves cuáles no se pudieron copiar.
+- **Subir fotos en grupo:** arrastra muchas fotos con el código como nombre: `TF-T23-YW.jpg`, `TF-T23-YW-2.jpg`.
+- Toca el nombre de un producto para cambiar sus datos o fotos.
+
+**Configuración → Tecnología bajo pedido:** margen general, redondeo (Bs 1, 5 o 10), días de entrega y subcategorías.
+
+**Pedidos de tecnología:**
+1. El cliente paga y sube su comprobante. El producto sigue en la tienda.
+2. Confirma con el proveedor y marca **Ya confirmé con el proveedor que lo tiene**. Recién ahí puedes aprobar.
+3. Si no hay, recházalo con **El proveedor ya no lo tiene**: el cliente ve que le devuelves el dinero. La devolución la haces tú desde tu banco.
+4. Al comprarlo, pasa el pedido a **En camino del proveedor**. Cuando te llegue, a **Preparando**.
+
+Si alguien compra tenis y tecnología juntos, se hacen **dos pedidos**, con un pago cada uno.
+
+**Consejo:** ten un QR de **monto libre** en “QR de pago”. Sirve para la tecnología, porque sus precios cambian.

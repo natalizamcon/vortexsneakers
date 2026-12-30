@@ -6,7 +6,7 @@ import { C } from "../lib/utils";
 
 /* Isotipo VORTEX: V turquesa-morado, órbita y píxeles */
 let gid = 0;
-export function Isotipo({ className = "", mono }) {
+export function Isotipo({ className = "", mono }: any) {
   const [id] = useState(() => "vx" + ++gid);
   const f = (k) => (mono ? "currentColor" : `url(#${id}${k})`);
   return (
@@ -52,7 +52,7 @@ export function Sneaker({ hex, className = "" }) {
     </svg>
   );
 }
-export function Btn({ children, variant = "primary", size = "md", className = "", ...p }) {
+export function Btn({ children, variant = "primary", size = "md", className = "", ...p }: any) {
   const v = {
     primary: "bg-purple-700 text-white hover:bg-purple-800",
     lila: "bg-cyan-500 text-slate-900 hover:bg-cyan-600",
@@ -69,8 +69,8 @@ export const PILL = {
   Reembolsado: "bg-slate-100 text-slate-600 ring-slate-200", Anulada: "bg-slate-100 text-slate-500 ring-slate-200", Activa: "bg-purple-50 text-purple-700 ring-purple-200",
   Cancelada: "bg-slate-100 text-slate-500 ring-slate-200", Convertida: "bg-cyan-50 text-cyan-700 ring-cyan-200", Americano: "bg-sky-50 text-sky-700 ring-sky-200", Coreano: "bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200",
 };
-export const Pill = ({ children, tone }) => <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset whitespace-nowrap ${PILL[tone || children] || "bg-slate-100 text-slate-600 ring-slate-200"}`}>{children}</span>;
-export const Panel = ({ title, action, children, className = "", sub }) => (
+export const Pill = ({ children, tone }: any) => <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset whitespace-nowrap ${PILL[tone || children] || "bg-slate-100 text-slate-600 ring-slate-200"}`}>{children}</span>;
+export const Panel = ({ title, action, children, className = "", sub }: any) => (
   <section className={`bg-white rounded-xl border border-slate-200 ${className}`}>
     {(title || action) && (
       <div className="flex flex-wrap items-start justify-between gap-3 px-4 pt-4">
@@ -81,7 +81,7 @@ export const Panel = ({ title, action, children, className = "", sub }) => (
     <div className="p-4">{children}</div>
   </section>
 );
-export const Field = ({ label, children, hint }) => (
+export const Field = ({ label, children, hint }: any) => (
   <label className="block">
     <span className="block text-xs font-medium text-slate-600 mb-1">{label}</span>
     {children}
@@ -90,8 +90,8 @@ export const Field = ({ label, children, hint }) => (
 );
 export const inputCls = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-cyan-500 focus:outline-none focus:ring-2 focus:ring-cyan-100";
 export const Input = (p) => <input className={inputCls} {...p} />;
-export const Select = ({ options, ...p }) => <select className={inputCls} {...p}>{options.map((o) => typeof o === "string" ? <option key={o} value={o}>{o}</option> : <option key={o.value} value={o.value}>{o.label}</option>)}</select>;
-export function Modal({ title, onClose, children, footer, wide }) {
+export const Select = ({ options, ...p }: any) => <select className={inputCls} {...p}>{options.map((o) => typeof o === "string" ? <option key={o} value={o}>{o}</option> : <option key={o.value} value={o.value}>{o.label}</option>)}</select>;
+export function Modal({ title, onClose, children, footer, wide }: any) {
   useAtras(true, onClose);
   useBloquearScroll(true);
   const area = useAreaVisible();
@@ -127,7 +127,7 @@ export function Modal({ title, onClose, children, footer, wide }) {
     </div>
   );
 }
-export function Stat({ label, value, sub, tone = "slate", icon: Icon }) {
+export function Stat({ label, value, sub, tone = "slate", icon: Icon }: any) {
   const bar = { teal: "bg-cyan-500", lila: "bg-purple-500", slate: "bg-slate-300", rose: "bg-rose-400", amber: "bg-amber-400" }[tone];
   return (
     <div className="relative bg-white rounded-xl border border-slate-200 px-3 sm:px-4 py-3 sm:py-3.5 overflow-hidden min-w-0">
@@ -138,7 +138,7 @@ export function Stat({ label, value, sub, tone = "slate", icon: Icon }) {
     </div>
   );
 }
-export const PageHead = ({ title, route, desc, children }) => (
+export const PageHead = ({ title, route, desc, children }: any) => (
   <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-5">
     <div>
       <h1 className="vx-d text-xl sm:text-2xl font-bold text-slate-900">{title}</h1>
@@ -147,10 +147,10 @@ export const PageHead = ({ title, route, desc, children }) => (
     <div className="flex flex-wrap gap-2">{children}</div>
   </div>
 );
-export const MRow = ({ children, onClick }) => onClick
+export const MRow = ({ children, onClick }: any) => onClick
   ? <button onClick={onClick} className="w-full text-left px-4 py-3 active:bg-slate-50">{children}</button>
   : <div className="px-4 py-3">{children}</div>;
-export const Table = ({ head, children, empty, mobile }) => (
+export const Table = ({ head, children, empty, mobile }: any) => (
   <>
   {mobile && <div className="sm:hidden -mx-4 -my-4 divide-y divide-slate-100">{mobile}{empty && <p className="text-center text-sm text-slate-400 py-8">{empty}</p>}</div>}
   <div className={`overflow-x-auto ${mobile ? "hidden sm:block" : ""}`}>
@@ -162,13 +162,25 @@ export const Table = ({ head, children, empty, mobile }) => (
   </div>
   </>
 );
-export const Td = ({ children, className = "" }) => <td className={`py-2.5 px-3 whitespace-nowrap ${className}`}>{children}</td>;
+export const Td = ({ children, className = "" }: any) => <td className={`py-2.5 px-3 whitespace-nowrap ${className}`}>{children}</td>;
 export const Note = ({ children, tone = "lila" }) => (
   <div className={`flex gap-2 rounded-lg px-3 py-2 text-xs ${tone === "lila" ? "bg-purple-50 text-purple-800" : tone === "rose" ? "bg-rose-50 text-rose-800" : "bg-cyan-50 text-cyan-800"}`}>
     <Lock size={14} className="shrink-0 mt-0.5" /><span>{children}</span>
   </div>
 );
 
+
+/** Dibujo de reemplazo para la tecnología sin foto, según su subcategoría */
+const TEC_DIBUJOS: [RegExp, string, any][] = [
+  [/audio/, "#ede3fb", <><path d="M12 38V32a20 20 0 0 1 40 0v6" /><rect x="8" y="36" width="12" height="18" rx="4" fill="currentColor" /><rect x="44" y="36" width="12" height="18" rx="4" fill="currentColor" /></>],
+  [/comput/, "#e3f8f9", <><rect x="18" y="8" width="28" height="48" rx="14" /><path d="M32 8v16M18 24h28" /></>],
+  [/almacen|memoria/, "#e6efff", <><rect x="8" y="14" width="48" height="36" rx="5" /><circle cx="20" cy="32" r="5" /><path d="M32 26h16M32 38h12" /></>],
+  [/./, "#fff3d6", <><rect x="16" y="20" width="32" height="38" rx="8" /><path d="M26 20V8M38 20V8" /><path d="M34 30l-6 10h8l-6 10" /></>],
+];
+function TecDibujo({ subcategoria = "" }) {
+  const [, fondo, dibujo] = TEC_DIBUJOS.find(([re]) => re.test(subcategoria.toLowerCase())) || TEC_DIBUJOS[TEC_DIBUJOS.length - 1];
+  return <div className="w-full h-full grid place-items-center" style={{ background: fondo, color: C.lilaD }}><svg viewBox="0 0 64 64" className="w-[58%] h-[58%]" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{dibujo}</svg></div>;
+}
 
 /** Foto real del par (si tiene) o la ilustración de reemplazo */
 export function ProductPhoto({ p, className = "", idx = 0, fit = "cover" }) {
@@ -183,6 +195,7 @@ export function ProductPhoto({ p, className = "", idx = 0, fit = "cover" }) {
     );
   }
   if (f) return <img src={f.url} alt={`${p.codigo} ${p.marca} ${p.modelo}`} loading="lazy" className={`w-full h-full object-cover ${className}`} />;
+  if (p.esTec) return <TecDibujo subcategoria={p.subcategoria} />;
   return <div className={`w-full h-full grid place-items-center ${className}`}><Sneaker hex={p.hex} className="w-4/5" /></div>;
 }
 

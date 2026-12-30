@@ -20,9 +20,9 @@ async function leerTodo(tabla: string, orden = "creado_en") {
 }
 
 export const DB_VACIA = {
-  users: [], providers: [], lots: [], products: [], clients: [], reservations: [], sales: [], payments: [], qrs: [], comprobantes: [],
+  users: [], providers: [], lots: [], products: [], tec: [], todos: [], clients: [], reservations: [], sales: [], payments: [], qrs: [], comprobantes: [],
   expenses: [], otherIncome: [], events: [], audit: [],
-  config: { canales: [], metodos: [], destinos: [], vigenciaHoras: 48, diasBajaRotacion: 30, whatsapp: "", paqueteria: "", paqueterias: [], recojoTienda: null },
+  config: { canales: [], metodos: [], destinos: [], vigenciaHoras: 48, diasBajaRotacion: 30, whatsapp: "", paqueteria: "", paqueterias: [], recojoTienda: null, tecMargen: 25, tecRedondeo: 10, tecDias: 3, tecSubcategorias: [], tecActualizado: null },
 };
 
 export async function cargarTodo(esAdmin: boolean) {
@@ -55,16 +55,11 @@ export async function cargarTodo(esAdmin: boolean) {
   const videosPor = {};
   (videos as any[]).forEach((v) => { (videosPor[v.producto_id] = videosPor[v.producto_id] || []).push({ id: v.id, ruta: v.ruta, url: fotoUrl(v.ruta), portada: v.portada || "", portadaUrl: v.portada ? fotoUrl(v.portada) : "", duracion: v.duracion == null ? null : num(v.duracion) }); });
   const itemsPor = {};
-  items.forEach((i) => { (itemsPor[i.venta_id] = itemsPor[i.venta_id] || []).push({ id: i.id, productId: i.producto_id, precio: num(i.precio), costo: num(i.costo), activo: i.activo, precioLista: i.precio_lista == null ? null : num(i.precio_lista) }); });
+  items.forEach((i) => { (itemsPor[i.venta_id] = itemsPor[i.venta_id] || []).push({ id: i.id, productId: i.producto_id, precio: num(i.precio), costo: num(i.costo), activo: i.activo, bajoPedido: !!i.bajo_pedido, precioLista: i.precio_lista == null ? null : num(i.precio_lista) }); });
 
   const c = cfg.data || {};
-  return {
-    comprobantes: (comprobantes as any[]).map((c) => ({ id: c.id, pedido: c.pedido_web, clienteId: c.cliente_id, ruta: c.ruta || "", archivos: (c.archivos && c.archivos.length ? c.archivos : c.ruta ? [c.ruta] : []), monto: c.monto == null ? null : num(c.monto), estado: c.estado, motivo: c.motivo || "", ventaId: c.venta_id, creado: c.creado_en, revisadoPor: c.revisado_por, revisadoEn: c.revisado_en })),
-    qrs: (qrs as any[]).map((q) => ({ id: q.id, nombre: q.nombre, monto: q.monto == null ? null : num(q.monto), ruta: q.ruta, url: fotoUrl(q.ruta), creado: q.creado_en })),
-    users: perfiles.map((u) => ({ id: u.id, nombre: u.nombre || u.email, email: u.email, rolKey: u.rol, rol: ROLES[u.rol] || u.rol, activo: u.activo, estado: u.activo ? "Activo" : "Sin acceso" })),
-    providers: proveedores.map((p) => ({ id: p.id, nombre: p.nombre, telefono: p.telefono || "", desde: isoLocal(new Date(p.creado_en)) })),
-    lots: lotes.map((l) => ({ id: l.id, nombre: l.nombre, proveedorId: l.proveedor_id, fecha: l.fecha, origen: l.origen, pares: num(l.pares), compra: num(l.costo_compra), transporte: num(l.costo_transporte), otros: num(l.otros_gastos), socio: l.creado_por, obs: l.obs || "" })),
-    products: productos.map((p) => {
+  // "products" son solo los tenis (como siempre); la tecnología va aparte en "tec" y "todos" junta ambos para buscar
+  const todos = productos.map((p) => {
       const ph = (fotosPor[p.id] || []).sort((a, b) => a.orden - b.orden);
       return {
         id: p.id, codigo: p.codigo, lote: p.lote_id, marca: p.marca, modelo: p.modelo, origen: p.origen, categoria: p.categoria,
@@ -72,15 +67,24 @@ export async function cargarTodo(esAdmin: boolean) {
         photos: ph, fotos: ph.length, videos: videosPor[p.id] || [], fechaIngreso: p.fecha_ingreso, creado: p.creado_en, costoCompra: num(p.costo_compra), costoTransporte: num(p.costo_transporte),
         precio: num(p.precio), estado: p.estado, socio: p.creado_por,
         bajaMotivo: p.baja_motivo || "", bajaEn: p.baja_en || null, bajaPor: p.baja_por || null, qrId: p.qr_id || null,
+        esTec: p.tipo === "Tecnología", subcategoria: p.subcategoria || "", provCodigo: p.prov_codigo || "", provPrecio: num(p.prov_precio), margen: p.margen == null ? null : num(p.margen),
+        diasEntrega: p.dias_entrega == null ? null : num(p.dias_entrega), enTienda: p.en_tienda !== false, agotado: !!p.agotado,
       };
-    }),
+    });
+  return {
+    comprobantes: (comprobantes as any[]).map((c) => ({ id: c.id, pedido: c.pedido_web, clienteId: c.cliente_id, ruta: c.ruta || "", archivos: (c.archivos && c.archivos.length ? c.archivos : c.ruta ? [c.ruta] : []), monto: c.monto == null ? null : num(c.monto), estado: c.estado, provConfirmado: !!c.prov_confirmado, motivo: c.motivo || "", ventaId: c.venta_id, creado: c.creado_en, revisadoPor: c.revisado_por, revisadoEn: c.revisado_en })),
+    qrs: (qrs as any[]).map((q) => ({ id: q.id, nombre: q.nombre, monto: q.monto == null ? null : num(q.monto), ruta: q.ruta, url: fotoUrl(q.ruta), creado: q.creado_en })),
+    users: perfiles.map((u) => ({ id: u.id, nombre: u.nombre || u.email, email: u.email, rolKey: u.rol, rol: ROLES[u.rol] || u.rol, activo: u.activo, estado: u.activo ? "Activo" : "Sin acceso" })),
+    providers: proveedores.map((p) => ({ id: p.id, nombre: p.nombre, telefono: p.telefono || "", desde: isoLocal(new Date(p.creado_en)) })),
+    lots: lotes.map((l) => ({ id: l.id, nombre: l.nombre, proveedorId: l.proveedor_id, fecha: l.fecha, origen: l.origen, pares: num(l.pares), compra: num(l.costo_compra), transporte: num(l.costo_transporte), otros: num(l.otros_gastos), socio: l.creado_por, obs: l.obs || "" })),
+    products: todos.filter((p) => !p.esTec), tec: todos.filter((p) => p.esTec), todos,
     clients: clientes.map((x) => ({ id: x.id, nombre: x.nombre, telefono: x.telefono, zona: x.zona || "", direccion: x.direccion || "", obs: x.obs || "", fechaRegistro: isoLocal(new Date(x.creado_en)), cuentaWeb: !!x.usuario_id, email: x.email || "" })),
-    reservations: reservas.map((r) => ({ id: r.id, productId: r.producto_id, clienteId: r.cliente_id, creado: r.creado_en, vence: r.vence, socio: r.creado_por, canal: r.canal, adelanto: num(r.adelanto), estado: r.estado, obs: r.obs || "", envio: r.envio || {}, ventaId: r.venta_id, web: !!r.web, tipoWeb: r.tipo_web || "", pedidoWeb: r.pedido_web || "" })),
+    reservations: reservas.map((r) => ({ id: r.id, productId: r.producto_id, clienteId: r.cliente_id, creado: r.creado_en, vence: r.vence, socio: r.creado_por, canal: r.canal, adelanto: num(r.adelanto), estado: r.estado, obs: r.obs || "", envio: r.envio || {}, ventaId: r.venta_id, web: !!r.web, tipoWeb: r.tipo_web || "", pedidoWeb: r.pedido_web || "", bajoPedido: !!r.bajo_pedido, precio: r.precio == null ? null : num(r.precio) })),
     sales: ventas.map((s) => {
       const e = s.entrega || {};
       return {
         id: s.id, fecha: s.fecha, clienteId: s.cliente_id, canal: s.canal, socio: s.creado_por, estado: s.estado, obs: s.motivo || s.obs || "",
-        items: itemsPor[s.id] || [], pedido: s.pedido, regalo: !!s.regalo,
+        items: itemsPor[s.id] || [], pedido: s.pedido, regalo: !!s.regalo, bajoPedido: !!s.bajo_pedido,
         entrega: { tipo: e.tipo || "Recojo en punto", costo: num(e.costo), pagaCliente: !!e.pagaCliente, direccion: e.direccion || "", destino: e.destino || "", transportista: e.transportista || "", fechaEstimada: e.fechaEstimada || s.fecha },
       };
     }),
@@ -94,6 +98,8 @@ export async function cargarTodo(esAdmin: boolean) {
       vigenciaHoras: c.vigencia_horas || 48, diasBajaRotacion: c.dias_baja_rotacion || 30,
       whatsapp: c.whatsapp || "", paqueteria: c.paqueteria_cbba || "", paqueterias: Array.isArray(c.paqueterias) ? c.paqueterias : [],
       recojoTienda: c.recojo_tienda && typeof c.recojo_tienda === "object" ? c.recojo_tienda : null,
+      tecMargen: c.tec_margen == null ? 25 : num(c.tec_margen), tecRedondeo: num(c.tec_redondeo) || 10, tecDias: num(c.tec_dias) || 3,
+      tecSubcategorias: Array.isArray(c.tec_subcategorias) ? c.tec_subcategorias : [], tecActualizado: c.tec_actualizado || null,
     },
   };
 }
@@ -109,7 +115,7 @@ export function crearAcciones({ db, me, recargar, toast }) {
     await recargar();
     return data ?? true;
   };
-  const prod = (id) => db.products.find((p) => p.id === id);
+  const prod = (id) => db.todos.find((p) => p.id === id);
 
   async function subirFotos(productId, files, desde = 0) {
     let n = 0;
@@ -123,6 +129,29 @@ export function crearAcciones({ db, me, recargar, toast }) {
       n++;
     }
     return n;
+  }
+
+  // Guarda una foto en Storage y la pone en el producto. Devuelve "" si salió bien o el motivo si no.
+  async function guardarFoto(productId, archivo: Blob, orden): Promise<string> {
+    try { const b = await (window as any).createImageBitmap(archivo); b.close?.(); } catch { return "no es una imagen que se pueda abrir"; }
+    const blob = await comprimirImagen(archivo as File);
+    const ruta = `${productId}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`;
+    const up = await supabase.storage.from(BUCKET).upload(ruta, blob, { contentType: "image/jpeg", upsert: false });
+    if (up.error) return "no se pudo subir";
+    const ins = await supabase.from("producto_fotos").insert({ producto_id: productId, ruta, orden });
+    if (ins.error) { await supabase.storage.from(BUCKET).remove([ruta]); return mensajeError(ins.error); }
+    return "";
+  }
+  // Copia una foto desde un enlace (por ejemplo, la web del proveedor)
+  async function copiarFoto(productId, url: string, orden): Promise<string> {
+    const corte = new AbortController();
+    const reloj = setTimeout(() => corte.abort(), 20000);
+    try {
+      const r = await fetch(url, { signal: corte.signal, referrerPolicy: "no-referrer", credentials: "omit" });
+      if (!r.ok) return r.status === 404 ? "el enlace ya no existe" : `la página respondió con error ${r.status}`;
+      return await guardarFoto(productId, await r.blob(), orden);
+    } catch { return corte.signal.aborted ? "tardó demasiado" : "la página no deja copiarla"; }
+    finally { clearTimeout(reloj); }
   }
 
   // Sube videos: los reduce si pesan mucho, guarda una portada y los registra en el par
@@ -197,7 +226,7 @@ export function crearAcciones({ db, me, recargar, toast }) {
     },
     async cancelReservation(id, motivo = "") {
       const r = db.reservations.find((x) => x.id === id);
-      return rpc("cancelar_reserva", { p_reserva: id, p_motivo: motivo }, `Reserva cancelada. ${prod(r?.productId)?.codigo || "El par"} volvió al catálogo de disponibles.`);
+      return rpc("cancelar_reserva", { p_reserva: id, p_motivo: motivo }, r?.bajoPedido ? "Pedido cancelado." : `Reserva cancelada. ${prod(r?.productId)?.codigo || "El par"} volvió al catálogo de disponibles.`);
     },
     async sell(data) {
       const cli = db.clients.find((c) => c.id === data.clienteId);
@@ -312,6 +341,64 @@ export function crearAcciones({ db, me, recargar, toast }) {
       await recargar();
       return n;
     },
+    // ---------- Tecnología (panel Proveedor) ----------
+    /** Guarda la lista en la tienda y luego intenta copiar las fotos. Devuelve el resumen y las fotos que fallaron. */
+    async aplicarProveedor(filas, config, onEstado = (_t: string) => {}) {
+      onEstado("Guardando productos y precios…");
+      const { data, error } = await supabase.rpc("tec_aplicar", {
+        p_filas: filas.map((f) => ({ id: f.id, codigo: f.codigo, nombre: f.nombre, descripcion: f.descripcion, subcategoria: f.subcategoria, costo: f.costo, margen: f.margen, dias: f.dias, en_tienda: f.enTienda, agotado: f.agotado })),
+        p_config: config,
+      });
+      if (error) { onEstado(""); return fallo(error); }
+      // Fotos: solo para productos que todavía no tienen ninguna (así no se repiten al volver a subir la lista)
+      const pendientes = filas.filter((f) => !f.nFotos && f.fotos.length && data.ids[f.clave]);
+      const total = pendientes.reduce((a, f) => a + Math.min(f.fotos.length, 8), 0);
+      const fallidas = [];
+      let copiadas = 0, vistas = 0;
+      const copiar = async (f) => {
+        let orden = 0;
+        for (const url of f.fotos.slice(0, 8)) {
+          onEstado(`Copiando fotos: ${++vistas} de ${total}`);
+          const motivo = await copiarFoto(data.ids[f.clave], url, orden);
+          if (motivo) fallidas.push({ codigo: f.codigo, nombre: f.nombre, url, motivo });
+          else { copiadas++; orden++; }
+        }
+      };
+      // De a 3 productos a la vez: rápido sin saturar la conexión
+      const cola = [...pendientes];
+      await Promise.all([0, 1, 2].map(async () => { while (cola.length) await copiar(cola.shift()); }));
+      onEstado("");
+      await recargar();
+      return { ...data, copiadas, fallidas };
+    },
+    async guardarTec(id, t) {
+      return rpc("tec_guardar", { p_id: id, p: { codigo: t.codigo, nombre: t.nombre, descripcion: t.descripcion, subcategoria: t.subcategoria, costo: String(t.costo), margen: String(t.margen ?? ""), dias: String(t.dias ?? ""), en_tienda: t.enTienda, agotado: t.agotado } }, (c) => `${c} actualizado.`);
+    },
+    async eliminarTec(p) {
+      const { data, error } = await supabase.rpc("tec_eliminar", { p_id: p.id });
+      if (error) return fallo(error);
+      if (data?.rutas?.length) await supabase.storage.from(BUCKET).remove(data.rutas);
+      toast(data?.oculto ? `${p.codigo} ya tuvo pedidos: no se borra, quedó oculto en la tienda.` : `${p.codigo} eliminado.`);
+      await recargar();
+      return true;
+    },
+    /** Subir fotos en grupo: items = [{ p, file }] ya ordenados por producto y número de foto */
+    async subirFotosGrupo(items, onEstado = (_t: string) => {}) {
+      const orden = {}, fallidas = [];
+      let n = 0;
+      for (let i = 0; i < items.length; i++) {
+        const { p, file } = items[i];
+        onEstado(`Subiendo ${i + 1} de ${items.length}…`);
+        if (orden[p.id] === undefined) orden[p.id] = p.photos.reduce((a, f) => Math.max(a, f.orden + 1), 0);
+        const motivo = await guardarFoto(p.id, file, orden[p.id]);
+        if (motivo) fallidas.push({ archivo: file.name, motivo });
+        else { orden[p.id]++; n++; }
+      }
+      onEstado("");
+      if (n) auditar("Subió fotos en grupo", "Tecnología", `${n} foto(s)`);
+      await recargar();
+      return { n, fallidas };
+    },
     // ---------- QR de pago ----------
     async refrescar() { await recargar(); },
     async createQR(file, nombre, monto, productIds = [], { silencioso = false } = {}) {
@@ -366,7 +453,12 @@ export function crearAcciones({ db, me, recargar, toast }) {
       if (error) { fallo(error); return ""; }
       return data?.signedUrl || "";
     },
-    async aprobarPago(c, { monto, metodo, fecha, guia }) {
+    async aprobarPago(c, { monto, metodo, fecha, guia, confirmado = false }) {
+      // Tecnología: queda anotado que se confirmó con el proveedor antes de aprobar
+      if (confirmado && !c.provConfirmado) {
+        const r = await supabase.rpc("tec_confirmar_proveedor", { p_comprobante: c.id });
+        if (r.error) return fallo(r.error);
+      }
       const { data, error } = await supabase.rpc("aprobar_comprobante", { p_comprobante: c.id, p_monto: monto === "" || monto == null ? null : Number(monto), p_metodo: metodo, p_fecha_envio: fecha || null, p_guia: guia || "" });
       if (error) return fallo(error);
       // El pago ya está en el banco: la foto del comprobante se borra
@@ -381,7 +473,7 @@ export function crearAcciones({ db, me, recargar, toast }) {
       if (error) return fallo(error);
       const rutas = [...new Set([...String(data || "").split("|"), ...(c.archivos || [])].filter(Boolean))];
       if (rutas.length) await supabase.storage.from(BUCKET_COMPROBANTES).remove(rutas).catch(() => {});
-      toast("Comprobante rechazado. El cliente verá el motivo y podrá subir otro.");
+      toast("Comprobante rechazado. El cliente verá el motivo.");
       await recargar();
       return true;
     },
@@ -471,6 +563,10 @@ export function crearAcciones({ db, me, recargar, toast }) {
       if (cfg.paqueteria !== undefined) fila.paqueteria_cbba = String(cfg.paqueteria).trim().slice(0, 300);
       if (cfg.paqueterias !== undefined) fila.paqueterias = cfg.paqueterias;
       if (cfg.recojoTienda !== undefined) fila.recojo_tienda = cfg.recojoTienda;
+      if (cfg.tecMargen !== undefined) fila.tec_margen = cfg.tecMargen;
+      if (cfg.tecRedondeo !== undefined) fila.tec_redondeo = cfg.tecRedondeo;
+      if (cfg.tecDias !== undefined) fila.tec_dias = cfg.tecDias;
+      if (cfg.tecSubcategorias !== undefined) fila.tec_subcategorias = cfg.tecSubcategorias;
       const { error } = await supabase.from("configuracion").update(fila).eq("id", 1);
       if (error) return fallo(error);
       toast("Configuración guardada."); await recargar(); return true;

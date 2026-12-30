@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import {
   LayoutDashboard, Package, Truck, Users, ShoppingBag, Wallet, BarChart3, Shield, Settings, Search, Plus, Menu, Bell,
-  LogOut, Clock, CheckCircle2, AlertTriangle, History, Layers, CalendarDays, MoreHorizontal, KeyRound, WifiOff, Eye, QrCode,
+  LogOut, Clock, CheckCircle2, AlertTriangle, History, Layers, CalendarDays, MoreHorizontal, KeyRound, WifiOff, Eye, QrCode, Cpu,
 } from "lucide-react";
 import { supabase, configurado, mensajeError } from "./lib/supabase";
 import { iniciarAtras, fijarAvisoSalir, cambiarUrl, useAtras, usePaginaAtras } from "./lib/atras";
@@ -17,21 +17,22 @@ import { Dashboard } from "./pages/Dashboard";
 import { Inventory, ProductDrawer, ProductModal, DeleteProductsModal, SocialImageModal } from "./pages/Inventory";
 import { ReserveModal, SellModal, PayModal, VoidModal, Reservations, Sales, Orders, OrderDetail, EditSaleModal } from "./pages/Sales";
 import { Lots, LotModal, ProviderModal } from "./pages/Lots";
+import { Proveedor, TecModal } from "./pages/Proveedor";
 import { Clients, ClientModal, ClientDetail } from "./pages/Clients";
 import { Finance, ExpenseModal, IncomeModal } from "./pages/Finance";
 import { Reports } from "./pages/Reports";
 import { Agenda, EventModal } from "./pages/Agenda";
 import { Activity, ConfigPage, SearchModal, UsersPage, UserModal, MyPasswordModal } from "./pages/Admin";
 
-const NAV = [
+const NAV: any[] = [
   { group: "General", items: [["dashboard", "Dashboard", LayoutDashboard], ["agenda", "Agenda", CalendarDays]] },
-  { group: "Operación", items: [["inventario", "Inventario", Package], ["lotes", "Compras y lotes", Layers], ["reservas", "Reservas", Clock], ["ventas", "Ventas", ShoppingBag], ["pedidos", "Pedidos y entregas", Truck], ["clientes", "Clientes", Users]] },
+  { group: "Operación", items: [["inventario", "Inventario", Package], ["lotes", "Compras y lotes", Layers], ["proveedor", "Proveedor", Cpu], ["reservas", "Reservas", Clock], ["ventas", "Ventas", ShoppingBag], ["pedidos", "Pedidos y entregas", Truck], ["clientes", "Clientes", Users]] },
   { group: "Finanzas", items: [["finanzas", "Finanzas", Wallet], ["reportes", "Reportes", BarChart3]] },
   { group: "Administración", items: [["usuarios", "Usuarios y permisos", Shield], ["actividad", "Actividad", History], ["config", "Configuración", Settings]] },
 ];
-const RUTAS = { dashboard: "/", agenda: "/agenda", inventario: "/inventario", lotes: "/compras", reservas: "/reservas", ventas: "/ventas", pedidos: "/pedidos", clientes: "/clientes", finanzas: "/finanzas", reportes: "/reportes", usuarios: "/usuarios", actividad: "/actividad", config: "/configuracion" };
+const RUTAS = { dashboard: "/", agenda: "/agenda", inventario: "/inventario", lotes: "/compras", proveedor: "/proveedor", reservas: "/reservas", ventas: "/ventas", pedidos: "/pedidos", clientes: "/clientes", finanzas: "/finanzas", reportes: "/reportes", usuarios: "/usuarios", actividad: "/actividad", config: "/configuracion" };
 const PAGINA_DE_RUTA = Object.fromEntries(Object.entries(RUTAS).map(([k, v]) => [v, k]));
-const PAGINAS = { agenda: Agenda, dashboard: Dashboard, inventario: Inventory, lotes: Lots, reservas: Reservations, ventas: Sales, pedidos: Orders, clientes: Clients, finanzas: Finance, reportes: Reports, usuarios: UsersPage, actividad: Activity, config: ConfigPage };
+const PAGINAS = { agenda: Agenda, dashboard: Dashboard, inventario: Inventory, lotes: Lots, proveedor: Proveedor, reservas: Reservations, ventas: Sales, pedidos: Orders, clientes: Clients, finanzas: Finance, reportes: Reports, usuarios: UsersPage, actividad: Activity, config: ConfigPage };
 
 export default function App() {
   if (!configurado) return <SinConfigurar />;
@@ -232,7 +233,7 @@ function Sistema({ perfil }) {
   const m = useMemo(() => computeMetrics(db), [db]);
   const userName = (id) => db.users.find((u) => u.id === id)?.nombre || (id ? "Usuario" : "Sistema");
   const client = (id) => db.clients.find((c) => c.id === id);
-  const prod = (id) => db.products.find((p) => p.id === id);
+  const prod = (id) => db.todos.find((p) => p.id === id);
 
   // Avisos del navegador cuando llega un recordatorio (si el usuario lo permite)
   const events = agendaEvents(db);
@@ -292,7 +293,7 @@ function Sistema({ perfil }) {
     </nav>
   );
 
-  const bottom = [
+  const bottom: any[] = [
     can.admin ? ["dashboard", "Inicio", LayoutDashboard] : ["inventario", "Inventario", Package],
     can.admin ? ["inventario", "Inventario", Package] : can.sell ? ["reservas", "Reservas", Clock] : ["lotes", "Lotes", Layers],
     can.sell ? ["__sell", "Vender", Plus] : ["pedidos", "Pedidos", Truck],
@@ -392,6 +393,7 @@ function Sistema({ perfil }) {
       {modal?.type === "qrAssign" && <QrAssignModal {...ctx} ids={modal.ids} onDone={modal.onDone} onClose={() => setModal(null)} />}
       {modal?.type === "qrView" && <QrViewModal {...ctx} qrId={modal.qrId} onClose={() => setModal(null)} />}
       {modal?.type === "product" && <ProductModal {...ctx} edit={modal.edit || null} onClose={() => setModal(null)} />}
+      {modal?.type === "tec" && <TecModal {...ctx} id={modal.id} onClose={() => setModal(null)} />}
       {modal?.type === "user" && <UserModal {...ctx} edit={modal.edit || null} onClose={() => setModal(null)} />}
       {modal?.type === "myPassword" && <MyPasswordModal {...ctx} onClose={() => setModal(null)} />}
       {modal?.type === "clientDetail" && <ClientDetail {...ctx} id={modal.id} onClose={() => setModal(null)} />}

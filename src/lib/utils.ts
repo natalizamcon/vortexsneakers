@@ -4,12 +4,12 @@ export const C = { teal: "#08BFC5", tealD: "#068f94", lila: "#B76AF2", lilaD: "#
 
 export const pad2 = (n) => String(n).padStart(2, "0");
 export const isoLocal = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-export let NOW = new Date();
+export let NOW: any = new Date();
 export let TODAY = isoLocal(NOW);
 export function tick() { NOW = new Date(); TODAY = isoLocal(NOW); }
 
 export const addDays = (iso, d) => { const t = new Date(iso + "T12:00:00"); t.setDate(t.getDate() + d); return t.toISOString().slice(0, 10); };
-export const diffDays = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 86400000);
+export const diffDays = (a, b) => Math.round((new Date(b + "T12:00:00").getTime() - new Date(a + "T12:00:00").getTime()) / 86400000);
 export const bs = (n) => "Bs " + Number(n || 0).toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const bs0 = (n) => "Bs " + Math.round(n || 0).toLocaleString("es-BO");
 export const fdate = (iso) => { if (!iso) return "—"; const [y, m, d] = iso.slice(0, 10).split("-"); return `${d}/${m}/${y}`; };
@@ -17,6 +17,14 @@ export const sum = (arr, f) => arr.reduce((a, x) => a + (f ? f(x) : x), 0);
 export const ftime = (iso) => { const d = new Date(iso); return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 export const COLORS = [["Blanco", "#eef2f6"], ["Negro", "#1f2937"], ["Gris", "#9ca3af"], ["Azul marino", "#1e3a8a"], ["Beige", "#d6c7a1"], ["Rojo", "#dc2626"], ["Verde", "#15803d"], ["Rosa", "#f9a8d4"], ["Azul", "#3b82f6"], ["Café", "#78350f"], ["Morado", "#7c3aed"], ["Amarillo", "#facc15"], ["Naranja", "#f97316"], ["Multicolor", "#a3a9bf"], ["Celeste", "#7dd3fc"], ["Crema", "#f3ead2"], ["Plateado", "#cbd5e1"], ["Dorado", "#d4a72c"], ["Lila", "#c4b5fd"], ["Turquesa", "#2dd4bf"], ["Vino", "#7f1d1d"], ["Verde oliva", "#6b7d3a"], ["Blanco y negro", "#9ca3af"]];
 export const ESTADOS_PEDIDO = ["Pendiente de preparación", "Preparando", "Listo para entregar", "Enviado", "Entregado"];
+/** Etapas de un pedido de tecnología: se pide al proveedor antes de prepararlo */
+export const EN_CAMINO = "En camino del proveedor";
+export const ESTADOS_PEDIDO_TEC = [ESTADOS_PEDIDO[0], EN_CAMINO, ...ESTADOS_PEDIDO.slice(1)];
+export const etapasDe = (s) => (s?.bajoPedido ? ESTADOS_PEDIDO_TEC : ESTADOS_PEDIDO);
+/** Motivo de rechazo cuando el proveedor no tiene el producto: el cliente ve el aviso de devolución */
+export const MOTIVO_SIN_STOCK = "El proveedor ya no lo tiene. Te devolvemos tu dinero";
+/** Texto corto debajo del nombre: talla para los tenis, código del proveedor para la tecnología */
+export const detalleCorto = (p) => (p.esTec ? `Bajo pedido · ${p.provCodigo}` : `Talla ${p.talla}`);
 export const DEPARTAMENTOS = ["La Paz", "Santa Cruz", "Oruro", "Potosí", "Chuquisaca (Sucre)", "Tarija", "Beni (Trinidad)", "Pando (Cobija)", "Cochabamba (provincias)"];
 export const TIPOS_EVENTO = {
   "Envío": "#08BFC5", "Llegada de fardo": "#7928CA", "Facebook Live": "#B76AF2", "Cobro": "#e11d48",
@@ -36,10 +44,10 @@ export function agendaEvents(db) {
     return { id: "auto-" + s.id, auto: true, ventaId: s.id, tipo: "Envío", titulo: `Enviar ${s.id} a ${s.entrega.destino || c?.zona}`, fecha: s.entrega.fechaEstimada, hora: "10:00", recordatorio: 1440, notas: `${c?.nombre} · ${s.items.length} par(es) · ${s.entrega.tipo}`, hecho: false };
   });
   const reservas = db.reservations.filter((r) => r.estado === "Activa").map((r) => {
-    const d = new Date(r.vence), c = db.clients.find((x) => x.id === r.clienteId), p = db.products.find((x) => x.id === r.productId);
-    return { id: "auto-" + r.id, auto: true, reservaId: r.id, tipo: "Reserva", titulo: `Vence la reserva de ${p?.codigo}`, fecha: isoLocal(d), hora: `${pad2(d.getHours())}:${pad2(d.getMinutes())}`, recordatorio: 180, notas: `${r.id} · ${c?.nombre}`, hecho: false };
+    const d = new Date(r.vence), c = db.clients.find((x) => x.id === r.clienteId), p = db.todos.find((x) => x.id === r.productId);
+    return { id: "auto-" + r.id, auto: true, reservaId: r.id, tipo: "Reserva", titulo: `${r.bajoPedido ? "Vence el pedido" : "Vence la reserva"} de ${p?.codigo}`, fecha: isoLocal(d), hora: `${pad2(d.getHours())}:${pad2(d.getMinutes())}`, recordatorio: 180, notas: `${r.id} · ${c?.nombre}`, hecho: false };
   });
-  return [...manual, ...envios, ...reservas].sort((a, b) => evDate(a) - evDate(b));
+  return [...manual, ...envios, ...reservas].sort((a, b) => evDate(a).getTime() - evDate(b).getTime());
 }
 export const reminderState = (e) => {
   if (e.hecho || !e.recordatorio) return null;
@@ -83,17 +91,20 @@ export function computeMetrics(db) {
   // Regalos: no suman a ventas, pero su costo sí cuenta en el costo de lo vendido
   const regalos = active.filter((s) => s.regalo);
   const itemsRegalo = regalos.flatMap((s) => s.items);
+  // La tecnología suma a ventas y costos, pero no al conteo de pares
+  const paresDe = (s) => s.items.filter((i) => !i.bajoPedido).length;
+  const itemsTec = active.filter((s) => !s.regalo).flatMap((s) => s.items).filter((i) => i.bajoPedido);
   const vendidas = active.filter((s) => !s.regalo);
   return {
-    regalos: regalos.length, paresRegalo: itemsRegalo.length, valorRegalos: sum(itemsRegalo, (i) => itemLista(db, i)), costoRegalos: sum(itemsRegalo, (i) => i.costo),
+    regalos: regalos.length, paresRegalo: itemsRegalo.filter((i) => !i.bajoPedido).length, valorRegalos: sum(itemsRegalo, (i) => itemLista(db, i)), costoRegalos: sum(itemsRegalo, (i) => i.costo),
     // Pares vendidos (sin regalos) y su costo; la ganancia líquida = ventas − costo de lo vendido y regalado
-    paresVendidos: vendidas.reduce((n, s) => n + s.items.length, 0), costoVendidas: sum(vendidas, saleCost), liquida: bruta,
+    paresVendidos: vendidas.reduce((n, s) => n + paresDe(s), 0), tecVendidos: itemsTec.length, tecVentas: sum(itemsTec, (i) => i.precio), tecGanancia: sum(itemsTec, (i) => i.precio - i.costo), costoVendidas: sum(vendidas, saleCost), liquida: bruta,
     total: P.length, disp: P.filter((p) => p.estado === "Disponible").length, res: P.filter((p) => p.estado === "Reservado").length,
     vend: P.filter((p) => p.estado === "Vendido").length, ventas, cobrado, cobradoVentas, adelantos, pendiente: ventas - cobradoVentas,
     costoVendido, gastos, otros, bruta, neta, costoBajas, nBajas: bajas.length, inversion, recuperado, porRecuperar: Math.max(0, inversion - recuperado),
     invCosto: sum(stock, pCost), invPrecio: sum(stock, (p) => p.precio),
     ventasHoy: sum(active.filter((s) => s.fecha === TODAY), saleTotal), ventasMes: sum(active.filter((s) => s.fecha.startsWith(TODAY.slice(0, 7))), saleTotal),
-    paresMes: sum(active.filter((s) => !s.regalo && s.fecha.startsWith(TODAY.slice(0, 7))), (s) => s.items.length),
+    paresMes: sum(active.filter((s) => !s.regalo && s.fecha.startsWith(TODAY.slice(0, 7))), paresDe),
     ticket: vendidas.length ? ventas / vendidas.length : 0, active,
   };
 }
@@ -109,7 +120,7 @@ export const colorHex = (nombre) => {
   return parecido ? parecido[1] : "#cbd5e1";
 };
 /** Precio de lista de un par vendido (lo que valía al venderse) */
-export const itemLista = (db, it) => (it.precioLista != null ? it.precioLista : db.products.find((p) => p.id === it.productId)?.precio || 0);
+export const itemLista = (db, it) => (it.precioLista != null ? it.precioLista : db.todos.find((p) => p.id === it.productId)?.precio || 0);
 /** Quita tildes y pasa a minúsculas para buscar sin importar cómo se escribió */
 export const norm = (t) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 /** "27" → "27 cm" ; vacío → "" */
@@ -117,9 +128,9 @@ export const fcm = (cm) => (cm ? `${String(cm).replace(".", ",")} cm` : "");
 export const ROLES = { admin: "Administrador", vendedor: "Vendedor", inventario: "Encargado de inventario" };
 /** Qué secciones ve cada rol */
 export const ACCESO = {
-  admin: ["dashboard", "agenda", "inventario", "lotes", "reservas", "ventas", "pedidos", "clientes", "finanzas", "reportes", "usuarios", "actividad", "config"],
+  admin: ["dashboard", "agenda", "inventario", "lotes", "proveedor", "reservas", "ventas", "pedidos", "clientes", "finanzas", "reportes", "usuarios", "actividad", "config"],
   vendedor: ["agenda", "inventario", "reservas", "ventas", "pedidos", "clientes"],
-  inventario: ["agenda", "inventario", "lotes", "pedidos"],
+  inventario: ["agenda", "inventario", "lotes", "proveedor", "pedidos"],
 };
 export const permisos = (rol) => ({
   admin: rol === "admin",

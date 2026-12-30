@@ -5,6 +5,14 @@
 [build.environment]
   NODE_VERSION = "20"
 
+# Panel Proveedor → "Agregar por link": lee la ficha pública de un producto de Digicorp
+# (código, nombre, descripción y fotos). Tiene que ir antes de la regla general.
+[[redirects]]
+  from = "/digicorp-producto/*"
+  to = "https://nweb.apidigicorp.com/api_neweb/api/Producto/producto/publico/:splat"
+  status = 200
+  force = true
+
 # Para que al recargar cualquier página (por ejemplo /ventas) no salga error 404
 [[redirects]]
   from = "/*"

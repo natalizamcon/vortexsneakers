@@ -66,7 +66,7 @@ export function ClientDetail({ db, id, onClose, setModal, can }) {
       <div className="flex flex-wrap gap-4 text-sm text-slate-600"><span className="flex items-center gap-1"><Phone size={14} />{c.telefono}</span><span className="flex items-center gap-1"><MapPin size={14} />{c.direccion}</span><span>Cliente desde {fdate(c.fechaRegistro)}</span>{can.sell && <Btn size="sm" variant="outline" onClick={() => setModal({ type: "client", edit: c })}><Pencil size={13} /> Editar</Btn>}</div>
       {c.obs && <p className="text-sm text-slate-600">{c.obs}</p>}
       <Table head={["Venta", "Fecha", "Pares", "Total", "Pago"]} empty={!sales.length && "Todavía no tiene compras."}>
-        {sales.map((s) => <tr key={s.id}><Td>{s.id}</Td><Td>{fdate(s.fecha)}</Td><Td>{s.items.map((i) => db.products.find((p) => p.id === i.productId)?.codigo).join(", ")}</Td><Td className="vx-num">{bs(saleTotal(s))}</Td><Td><Pill>{payState(db, s)}</Pill></Td></tr>)}
+        {sales.map((s) => <tr key={s.id}><Td>{s.id}</Td><Td>{fdate(s.fecha)}</Td><Td>{s.items.map((i) => db.todos.find((p) => p.id === i.productId)?.codigo).join(", ")}</Td><Td className="vx-num">{bs(saleTotal(s))}</Td><Td><Pill>{payState(db, s)}</Pill></Td></tr>)}
       </Table>
     </Modal>
   );

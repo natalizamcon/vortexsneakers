@@ -3,10 +3,10 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   ShoppingBag, Search, X, ZoomIn, Check, Plus, Trash2, Store, Truck, Package, Clock, LogOut, User,
-  CheckCircle2, AlertTriangle, ChevronRight, ChevronLeft, MapPin, Ruler, RefreshCw, QrCode, Download, Eye, ArrowLeft, Upload, Camera, FileText, Play,
+  CheckCircle2, AlertTriangle, Timer, ChevronRight, ChevronLeft, MapPin, Ruler, RefreshCw, QrCode, Download, Eye, ArrowLeft, Upload, Camera, FileText, Play,
 } from "lucide-react";
 import { supabase, fotoUrl, mensajeError, comprimirImagen, BUCKET_COMPROBANTES } from "../lib/supabase";
-import { bs0, fcm, colorHex, norm, ftime, fdate, DEPARTAMENTOS } from "../lib/utils";
+import { bs0, fcm, colorHex, norm, ftime, fdate, DEPARTAMENTOS, EN_CAMINO, MOTIVO_SIN_STOCK } from "../lib/utils";
 import { Logo, Isotipo, Btn, Field, Input, Select, inputCls, Modal, PasswordInput, ProductPhoto, Spinner, Pill, useBusy } from "../components/ui";
 import { PhotoViewer } from "../components/photos";
 import { fijarAvisoSalir, usePaginaAtras } from "../lib/atras";
@@ -28,10 +28,18 @@ const ENTREGAS = [
 const entregasDe = (cfg) => ENTREGAS.filter((e) => e.k !== "tienda" || cfg.tienda);
 const ZONAS = ["Cercado", "Sacaba", "Quillacollo", "Tiquipaya", "Colcapirhua", "Vinto", "Sipe Sipe", ...DEPARTAMENTOS];
 
+// Tecnología bajo pedido: textos que se repiten
+const AVISO_PEDIDO = "Pagas, confirmamos que está disponible y te avisamos. Si no hay, te devolvemos el dinero.";
+const nDias = (d) => `${d} día${Number(d) === 1 ? "" : "s"}`;
+const nombreDe = (p) => `${p.marca} ${p.modelo || ""}`.trim();
+/** "2 pares", "1 producto": se dice "par" solo si todo son tenis */
+const cuantos = (ps) => (ps.some((p) => p.esTec) ? `${ps.length} producto${ps.length === 1 ? "" : "s"}` : `${ps.length} par${ps.length === 1 ? "" : "es"}`);
+const EtiquetaTipo = ({ p }) => <span className="rounded-md px-[7px] py-[3px] text-[10px] font-bold leading-tight" style={p.esTec ? { background: "#7928CA", color: "#fff" } : { background: "#08BFC5", color: "#10142C" }}>{p.esTec ? `Bajo pedido · ${nDias(p.dias)}` : "Único"}</span>;
+
 /** Convierte un par del catálogo público al formato que usan las fotos de la app */
 const aPar = (x) => ({
   ...x, precio: Number(x.precio) || 0, talla: Number(x.talla), cm: x.cm == null ? null : Number(x.cm),
-  estadoFisico: x.estado_fisico, hex: colorHex(x.color),
+  estadoFisico: x.estado_fisico, hex: colorHex(x.color), esTec: x.tipo === "Tecnología",
   photos: (x.fotos || []).map((ruta) => ({ id: ruta, url: fotoUrl(ruta) })),
   videos: (x.videos || []).map((v) => ({ id: v.ruta, url: fotoUrl(v.ruta), portadaUrl: v.portada ? fotoUrl(v.portada) : "", duracion: v.duracion })),
 });
@@ -41,8 +49,10 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
   const llaveBolsa = vistaPrevia ? BOLSA_KEY + "-vista" : BOLSA_KEY;
   const [cat, setCat] = useState(null);
   const [error, setError] = useState("");
-  const [cfg, setCfg] = useState({ destinos: DEPARTAMENTOS, vigencia_horas: 48, whatsapp: "62035357", paqueteria: "", paqueterias: [PAQUETERIA_INICIAL], tienda: null });
+  const [cfg, setCfg] = useState({ destinos: DEPARTAMENTOS, vigencia_horas: 48, whatsapp: "62035357", paqueteria: "", paqueterias: [PAQUETERIA_INICIAL], tienda: null, subcategorias: [] });
   const [vista, setVista] = useState("catalogo");
+  const [seccion, setSeccion] = useState("Todo"); // Todo | Tenis | Tecnología
+  const [sub, setSub] = useState("Todas");
   const [q, setQ] = useState("");
   const [talla, setTalla] = useState("");
   const [medida, setMedida] = useState("");
@@ -80,14 +90,14 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
     // Si algún par de la bolsa ya se vendió o lo apartó otra persona, se quita
     setBolsa((b) => {
       const quedan = b.filter((id) => pares.some((p) => p.id === id));
-      if (quedan.length < b.length) toast(`${b.length - quedan.length === 1 ? "Un par de tu pedido ya no está" : `${b.length - quedan.length} pares de tu pedido ya no están`} disponible${b.length - quedan.length === 1 ? "" : "s"}. Lo quitamos de tu lista.`, "err");
+      if (quedan.length < b.length) toast(`${b.length - quedan.length === 1 ? "Un producto de tu carrito ya no está" : `${b.length - quedan.length} productos de tu carrito ya no están`} disponible${b.length - quedan.length === 1 ? "" : "s"}. Lo quitamos de tu lista.`, "err");
       return quedan;
     });
   }, [toast]);
 
   useEffect(() => {
     cargar();
-    supabase.rpc("tienda_config").then(({ data }) => { if (data) setCfg({ destinos: data.destinos?.length ? data.destinos : DEPARTAMENTOS, vigencia_horas: data.vigencia_horas || 48, whatsapp: data.whatsapp || "62035357", paqueteria: data.paqueteria || "", paqueterias: Array.isArray(data.paqueterias) ? data.paqueterias : [PAQUETERIA_INICIAL], tienda: data.tienda || null }); });
+    supabase.rpc("tienda_config").then(({ data }) => { if (data) setCfg({ destinos: data.destinos?.length ? data.destinos : DEPARTAMENTOS, vigencia_horas: data.vigencia_horas || 48, whatsapp: data.whatsapp || "62035357", paqueteria: data.paqueteria || "", paqueterias: Array.isArray(data.paqueterias) ? data.paqueterias : [PAQUETERIA_INICIAL], tienda: data.tienda || null, subcategorias: data.tec_subcategorias || [] }); });
     const t = setInterval(cargar, 60000);
     const vis = () => { if (document.visibilityState === "visible") cargar(); };
     document.addEventListener("visibilitychange", vis);
@@ -100,9 +110,17 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
   }, [cargar]);
   useEffect(() => guardar(llaveBolsa, bolsa), [bolsa, llaveBolsa]);
 
-  const tallas = useMemo(() => [...new Set((cat || []).map((p) => p.talla))].sort((a, b) => a - b), [cat]);
-  const medidas = useMemo(() => [...new Set((cat || []).filter((p) => p.cm != null && p.cm !== "").map((p) => Number(p.cm)))].sort((a, b) => a - b), [cat]);
-  const categorias = useMemo(() => ["Todas", ...new Set((cat || []).map((p) => p.categoria).filter(Boolean))], [cat]);
+  const tenis = useMemo(() => (cat || []).filter((p) => !p.esTec), [cat]);
+  const tec = useMemo(() => (cat || []).filter((p) => p.esTec), [cat]);
+  // Las pestañas aparecen solo cuando hay tecnología: sin ella, la tienda se ve igual que siempre
+  const hayTec = tec.length > 0;
+  const verSeccion = hayTec ? seccion : "Tenis";
+  const subcategorias = useMemo(() => { const usadas = new Set(tec.map((p) => p.subcategoria).filter(Boolean)); return ["Todas", ...cfg.subcategorias.filter((s) => usadas.has(s)), ...[...usadas].filter((s) => !cfg.subcategorias.includes(s))]; }, [tec, cfg.subcategorias]);
+  const verSub = subcategorias.includes(sub) ? sub : "Todas";
+  const irASeccion = (s) => { setSeccion(s); setSub("Todas"); setTalla(""); setMedida(""); setCategoria("Todas"); };
+  const tallas = useMemo(() => [...new Set<number>(tenis.map((p) => p.talla))].sort((a, b) => a - b), [tenis]);
+  const medidas = useMemo(() => [...new Set<number>(tenis.filter((p) => p.cm != null && p.cm !== "").map((p) => Number(p.cm)))].sort((a, b) => a - b), [tenis]);
+  const categorias = useMemo(() => ["Todas", ...new Set(tenis.map((p) => p.categoria).filter(Boolean))], [tenis]);
   const lista = useMemo(() => {
     // "27cm" → "27 cm"; "27,5" → "27.5"
     const palabras = norm(q).replace(/(\d),(\d)/g, "$1.$2").replace(/(\d)\s*(cm|centimetros?)\b/g, "$1 cm").split(/\s+/).filter(Boolean);
@@ -113,6 +131,12 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
     const cmCoincide = (w, cm) => cm != null && (w.includes(".") ? cm === Number(w) : cm >= Number(w) && cm < Number(w) + 1);
     const textos = palabras.filter((w) => !/^\d+(\.\d+)?$/.test(w) && !/^(cm|centimetros?|medida|talla)$/.test(w));
     let l = (cat || []).filter((p) => {
+      if (verSeccion !== "Todo" && p.esTec !== (verSeccion === "Tecnología")) return false;
+      if (p.esTec) {
+        // La tecnología se busca por nombre, descripción, subcategoría y código
+        const td = norm(`${p.codigo} ${p.marca} ${p.descripcion} ${p.subcategoria}`);
+        return (verSub === "Todas" || p.subcategoria === verSub) && norm(q).split(/\s+/).filter(Boolean).every((w) => td.includes(w));
+      }
       const t = norm(`${p.codigo} ${p.marca} ${p.modelo} ${p.color} ${p.categoria}`);
       const cm = p.cm == null || p.cm === "" ? null : Number(p.cm);
       const tl = Number(p.talla);
@@ -123,7 +147,11 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
     if (orden === "menor") l = [...l].sort((a, b) => a.precio - b.precio);
     if (orden === "mayor") l = [...l].sort((a, b) => b.precio - a.precio);
     return l;
-  }, [cat, q, talla, medida, categoria, orden]);
+  }, [cat, q, talla, medida, categoria, orden, verSeccion, verSub]);
+  const filtrando = !!(q || talla || medida || categoria !== "Todas" || (verSeccion === "Tecnología" && verSub !== "Todas"));
+  const limpiar = () => { setQ(""); setTalla(""); setMedida(""); setCategoria("Todas"); setSub("Todas"); };
+  const enSeccion = verSeccion === "Todo" ? (cat || []).length : verSeccion === "Tenis" ? tenis.length : tec.length;
+  const filtrosTenis = verSeccion === "Tenis";
 
   const enBolsa = (id) => bolsa.includes(id);
   // El par "vuela" hasta el carrito de arriba, para que se vea dónde quedó
@@ -149,7 +177,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
   };
   const alternar = (p, origen = null) => {
     if (enBolsa(p.id)) { setBolsa(bolsa.filter((x) => x !== p.id)); toast("Lo quitamos de tu carrito."); return; }
-    if (bolsa.length >= 5) { toast("Puedes pedir hasta 5 pares a la vez.", "err"); return; }
+    if (bolsa.length >= 5) { toast(hayTec ? "Puedes pedir hasta 5 productos a la vez." : "Puedes pedir hasta 5 pares a la vez.", "err"); return; }
     setBolsa([...bolsa, p.id]);
     volarAlCarrito(origen);
     toast("Listo, está en tu carrito (arriba, en la bolsa).");
@@ -157,10 +185,11 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
   // Foto de la tarjeta desde donde sale volando el par
   const fotoDe = (e) => { const art = e.currentTarget.closest("article"); return art?.querySelector("img") || art?.querySelector(".vx-photo") || e.currentTarget; };
   const comprarYa = (p) => { setDetalle(null); setDirecto(p.id); };
+  const enBolsaLista = (cat || []).filter((p) => bolsa.includes(p.id));
   const hayBarra = bolsa.length > 0 && !bolsaAbierta && !directo;
   const irAlInicio = () => {
     setDetalle(null); setVisor(null); setBolsaAbierta(false); setDirecto(null);
-    setVista("catalogo"); setQ(""); setTalla(""); setMedida(""); setCategoria("Todas");
+    setVista("catalogo"); setSeccion("Todo"); limpiar();
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
   const salir = async () => { setCuentaAbierta(false); await supabase.auth.signOut(); };
@@ -184,7 +213,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
             {cuenta && (
               <button onClick={() => { setVista(vista === "pedidos" ? "catalogo" : "pedidos"); window.scrollTo(0, 0); }} aria-label="Mis pedidos" className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-sm font-medium ${vista === "pedidos" ? "bg-purple-50 text-purple-700" : "text-slate-600 hover:bg-slate-100"}`}><Package size={19} /><span className="hidden sm:inline">Mis pedidos</span></button>
             )}
-            <button ref={carritoRef} onClick={() => setBolsaAbierta(true)} className={`relative inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold hover:bg-slate-100 ${bolsa.length ? "text-purple-700" : "text-slate-800"}`} aria-label={`Mi carrito, ${bolsa.length} pares`}>
+            <button ref={carritoRef} onClick={() => setBolsaAbierta(true)} className={`relative inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold hover:bg-slate-100 ${bolsa.length ? "text-purple-700" : "text-slate-800"}`} aria-label={`Mi carrito, ${cuantos(enBolsaLista)}`}>
               <span key={latido} className={latido ? "vx-latido inline-flex" : "inline-flex"}><ShoppingBag size={21} /></span><span className="hidden sm:inline">Mi carrito</span>
               {bolsa.length > 0 && <span key={"n" + latido} className={`absolute top-0 left-6 sm:static min-w-5 h-5 px-1 rounded-full bg-purple-700 text-white text-xs leading-5 text-center ${latido ? "vx-latido" : ""}`}>{bolsa.length}</span>}
             </button>
@@ -208,10 +237,10 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
             <div className="relative max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-9">
               <p className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-cyan-300 mb-1.5"><MapPin size={14} /> Cochabamba, Bolivia</p>
               <h1 className="vx-d text-2xl sm:text-5xl font-extrabold leading-tight max-w-2xl">Cada par es único.</h1>
-              <p className="mt-1.5 sm:mt-3 text-sm sm:text-base text-slate-300 max-w-xl">Tenis usados en excelente estado.{cat ? <> <b className="text-white">{cat.length} pares</b> disponibles ahora.</> : ""}</p>
+              <p className="mt-1.5 sm:mt-3 text-sm sm:text-base text-slate-300 max-w-xl">Tenis usados en excelente estado.{cat ? <> <b className="text-white">{tenis.length} pares</b> disponibles ahora.</> : ""}{hayTec ? " Y tecnología nueva bajo pedido." : ""}</p>
               {/* Cómo comprar: 3 pasos */}
               <ol className="mt-4 grid grid-cols-3 gap-2 max-w-2xl" aria-label="Cómo comprar">
-                {[[ShoppingBag, "Elige tu par", "Guíate por los cm"], [QrCode, "Paga con QR", "Y sube tu comprobante"], [Package, "Recíbelo", entregasDe(cfg).length === 3 ? "Paquetería, tienda o envío" : "Paquetería o envío"]].map(([I, t, s]: any, i) => (
+                {[[ShoppingBag, hayTec ? "Elige" : "Elige tu par", hayTec ? "Tenis o tecnología" : "Guíate por los cm"], [QrCode, "Paga con QR", "Y sube tu comprobante"], [Package, "Recíbelo", entregasDe(cfg).length === 3 ? "Paquetería, tienda o envío" : "Paquetería o envío"]].map(([I, t, s]: any, i) => (
                   <li key={t} className="rounded-xl bg-white/10 px-2.5 py-2 sm:px-3 sm:py-2.5">
                     <div className="flex items-center gap-1.5 text-cyan-300"><span className="text-[11px] font-bold">{i + 1}</span><I size={15} /></div>
                     <div className="text-xs sm:text-sm font-semibold text-white mt-0.5 leading-tight">{t}</div>
@@ -223,16 +252,28 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
           </section>
 
           <main className="w-full min-w-0 max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-5 pb-8">
+            {hayTec && (
+              <div className="mb-2.5 space-y-2">
+                <div className="flex gap-1.5 overflow-x-auto vx-noscroll" role="tablist" aria-label="Qué quieres ver">
+                  {["Todo", "Tenis", "Tecnología"].map((s) => <button key={s} type="button" role="tab" aria-selected={seccion === s} onClick={() => irASeccion(s)} className={`shrink-0 rounded-full border-[1.5px] px-4 py-2 text-sm font-semibold transition-colors ${seccion === s ? "bg-slate-900 border-slate-900 text-white" : "bg-white border-slate-200 text-slate-900 hover:border-slate-400"}`}>{s}</button>)}
+                </div>
+                {seccion === "Tecnología" && subcategorias.length > 2 && (
+                  <div className="flex gap-1.5 overflow-x-auto vx-noscroll" role="radiogroup" aria-label="Subcategoría">
+                    {subcategorias.map((s) => <button key={s} type="button" role="radio" aria-checked={verSub === s} onClick={() => setSub(s)} className={`shrink-0 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${verSub === s ? "bg-cyan-50 text-cyan-700" : "bg-slate-200/60 text-slate-600 hover:bg-slate-200"}`}>{s}</button>)}
+                  </div>
+                )}
+              </div>
+            )}
             {/* Buscar y filtrar */}
             <div>
               <div className="relative">
                 <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                <input type="search" className={inputCls + " pl-10 h-11 text-base sm:text-sm"} placeholder="Busca marca, modelo o cm (ej.: Nike 27)" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar en el catálogo" />
+                <input type="search" className={inputCls + " pl-10 h-11 text-base sm:text-sm"} placeholder={!hayTec || seccion === "Tenis" ? "Busca marca, modelo o cm (ej.: Nike 27)" : seccion === "Todo" ? "Buscar audífonos, mouse, tenis…" : "Buscar audífonos, mouse, cargador…"} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar en el catálogo" />
                 {q && <button className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700" onClick={() => setQ("")} aria-label="Borrar búsqueda"><X size={16} /></button>}
               </div>
             </div>
             <div className="mt-2 space-y-2.5 min-w-0">
-              {tallas.length > 0 && (
+              {filtrosTenis && tallas.length > 0 && (
                 <div>
                   <div className="text-xs font-semibold text-slate-600 mb-1">Talla</div>
                   <div className="flex gap-1.5 overflow-x-auto vx-noscroll -mx-3 px-3 sm:mx-0 sm:px-0 sm:flex-wrap" role="radiogroup" aria-label="Filtrar por talla">
@@ -245,21 +286,21 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
                   </div>
                 </div>
               )}
-              <div className="grid grid-cols-3 gap-2 sm:max-w-xl">
-                <label className="block min-w-0"><span className="text-xs font-semibold text-slate-600">Medida</span>
+              <div className={`grid gap-2 sm:max-w-xl ${filtrosTenis ? "grid-cols-3" : "grid-cols-2"}`}>
+                {filtrosTenis && <label className="block min-w-0"><span className="text-xs font-semibold text-slate-600">Medida</span>
                   <Select value={medida} onChange={(e) => setMedida(e.target.value)} options={[{ value: "", label: "Todas" }, ...medidas.map((m) => ({ value: String(m), label: `${String(m).replace(".", ",")} cm` }))]} aria-label="Filtrar por centímetros" />
-                </label>
-                <label className="block min-w-0"><span className="text-xs font-semibold text-slate-600">Para</span>
+                </label>}
+                {filtrosTenis && <label className="block min-w-0"><span className="text-xs font-semibold text-slate-600">Para</span>
                   <Select value={categoria} onChange={(e) => setCategoria(e.target.value)} options={categorias.map((c) => ({ value: c, label: c === "Todas" ? "Todos" : c }))} aria-label="Categoría" />
-                </label>
+                </label>}
                 <label className="block min-w-0"><span className="text-xs font-semibold text-slate-600">Ordenar</span>
                   <Select value={orden} onChange={(e) => setOrden(e.target.value)} options={[{ value: "recientes", label: "Más nuevos" }, { value: "menor", label: "Menor precio" }, { value: "mayor", label: "Mayor precio" }]} aria-label="Ordenar" />
                 </label>
               </div>
               {cat && (
                 <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                  <span className="flex items-center gap-1"><Ruler size={13} className="text-cyan-600" /> Las tallas varían según la marca: guíate por los <b className="text-slate-700">cm</b>.</span>
-                  {(q || talla || medida || categoria !== "Todas") && <span className="shrink-0"><b className="text-slate-800">{lista.length}</b> de {cat.length} · <button className="font-semibold text-purple-700 underline" onClick={() => { setQ(""); setTalla(""); setMedida(""); setCategoria("Todas"); }}>Limpiar</button></span>}
+                  {filtrosTenis ? <span className="flex items-center gap-1"><Ruler size={13} className="text-cyan-600" /> Las tallas varían según la marca: guíate por los <b className="text-slate-700">cm</b>.</span> : <span className="flex items-center gap-1"><Timer size={13} className="shrink-0 text-purple-700" /> La tecnología se pide al proveedor cuando pagas.</span>}
+                  {filtrando && <span className="shrink-0"><b className="text-slate-800">{lista.length}</b> de {enSeccion} · <button className="font-semibold text-purple-700 underline" onClick={limpiar}>Limpiar</button></span>}
                 </div>
               )}
             </div>
@@ -274,28 +315,29 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
               <div className="py-20 flex justify-center text-slate-500"><span className="flex items-center gap-2 text-sm"><Spinner /> Cargando el catálogo…</span></div>
             ) : !lista.length ? (
               <div className="rounded-xl border border-dashed border-slate-300 bg-white py-14 px-4 text-center">
-                <p className="text-sm text-slate-600">{cat.length ? "No hay pares con esos filtros." : "Estamos preparando pares nuevos. Vuelve pronto."}</p>
-                {cat.length > 0 && <Btn variant="outline" className="mt-3" onClick={() => { setQ(""); setTalla(""); setMedida(""); setCategoria("Todas"); }}>Ver todo el catálogo</Btn>}
+                <p className="text-sm text-slate-600">{cat.length ? (hayTec ? "No hay nada con esos filtros." : "No hay pares con esos filtros.") : "Estamos preparando pares nuevos. Vuelve pronto."}</p>
+                {cat.length > 0 && <Btn variant="outline" className="mt-3" onClick={() => { limpiar(); setSeccion("Todo"); }}>Ver todo el catálogo</Btn>}
               </div>
             ) : (
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
                 {lista.map((p) => (
                   <article key={p.id} className="bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col">
                     <div className="relative aspect-square vx-photo">
-                      <div className="absolute inset-0"><Carrusel fotos={p.photos} alt={`${p.marca} ${p.modelo}`} onTap={() => setDetalle(p.id)} vacio={<button className="w-full h-full" onClick={() => setDetalle(p.id)} aria-label={`Ver ${p.marca} ${p.modelo}`}><ProductPhoto p={p} /></button>} /></div>
+                      <div className="absolute inset-0"><Carrusel fotos={p.photos} alt={nombreDe(p)} onTap={() => setDetalle(p.id)} vacio={<button className="w-full h-full" onClick={() => setDetalle(p.id)} aria-label={`Ver ${p.marca} ${p.modelo}`}><ProductPhoto p={p} /></button>} /></div>
                       {p.videos.length > 0 && <span className="absolute top-2 right-2 pointer-events-none flex items-center gap-1 text-xs font-semibold text-white bg-slate-900/75 rounded-md px-2 py-0.5"><Play size={11} className="fill-white" /> Video</span>}
-                      {enBolsa(p.id) && <span className="absolute top-2 left-2 pointer-events-none flex items-center gap-1 text-xs font-semibold bg-purple-700 text-white rounded-md px-2 py-0.5"><Check size={12} /> En tu carrito</span>}
+                      {hayTec && <span className="absolute top-1.5 left-1.5 pointer-events-none flex"><EtiquetaTipo p={p} /></span>}
+                      {enBolsa(p.id) && <span className={`absolute ${hayTec ? "bottom-2" : "top-2"} left-2 pointer-events-none flex items-center gap-1 text-xs font-semibold bg-slate-900 text-white rounded-md px-2 py-0.5`}><Check size={12} /> En tu carrito</span>}
                     </div>
                     <button className="text-left px-2.5 sm:px-3 pt-2 flex-1 min-w-0" onClick={() => setDetalle(p.id)}>
                       <div className="vx-d vx-num text-base sm:text-lg font-bold text-slate-900 leading-tight">{bs0(p.precio)}</div>
-                      <div className="text-sm font-medium text-slate-800 truncate">{p.marca} {p.modelo}</div>
-                      <div className="mt-1 flex flex-wrap gap-1">
+                      <div className={`text-sm font-medium text-slate-800 ${p.esTec ? "line-clamp-2 leading-snug" : "truncate"}`}>{p.marca} {p.modelo}</div>
+                      {p.esTec ? <div className="mt-0.5 text-[11px] text-slate-500 truncate">{p.codigo}{p.descripcion ? ` · ${p.descripcion}` : ""}</div> : <div className="mt-1 flex flex-wrap gap-1">
                         <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">Talla {String(p.talla).replace(".", ",")}</span>
                         {p.cm ? <span className="rounded-md bg-cyan-50 px-1.5 py-0.5 text-[11px] font-semibold text-cyan-800">{fcm(p.cm)}</span> : null}
-                      </div>
+                      </div>}
                     </button>
                     <div className="p-2 sm:p-3 pt-2 space-y-1.5">
-                      <button onClick={() => comprarYa(p)} className="w-full h-10 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-sm font-semibold">Lo compro</button>
+                      <button onClick={() => comprarYa(p)} className="w-full h-10 rounded-lg bg-purple-700 hover:bg-purple-800 text-white text-sm font-semibold">{p.esTec ? "Pedir" : "Lo compro"}</button>
                       <button onClick={(e) => alternar(p, enBolsa(p.id) ? null : fotoDe(e))} aria-pressed={enBolsa(p.id)}
                         className={`w-full h-9 rounded-lg border text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors ${enBolsa(p.id) ? "border-cyan-500 bg-cyan-50 text-cyan-800" : "border-slate-300 text-slate-700 hover:bg-slate-50"}`}>
                         {enBolsa(p.id) ? <><Check size={15} /> En tu carrito</> : <><ShoppingBag size={15} /> Añadir al carrito</>}
@@ -320,7 +362,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
       {bolsa.length > 0 && !bolsaAbierta && !directo && (
         <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 px-3 pt-3 pb-3 vx-safe-b">
           <button onClick={() => setBolsaAbierta(true)} className="w-full flex items-center justify-center gap-2 rounded-xl py-3.5 mb-1 text-[15px] font-bold shadow-lg active:scale-[.99] transition" style={{ background: "#08BFC5", color: "#10142C" }}>
-            <ShoppingBag size={18} /> Ver mi carrito · {bolsa.length} par{bolsa.length === 1 ? "" : "es"} · {bs0((cat || []).filter((p) => bolsa.includes(p.id)).reduce((a, p) => a + p.precio, 0))}
+            <ShoppingBag size={18} /> Ver mi carrito · {cuantos(enBolsaLista)} · {bs0(enBolsaLista.reduce((a, p) => a + p.precio, 0))}
           </button>
         </div>
       )}
@@ -333,8 +375,8 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
           pares={directo ? (cat || []).filter((p) => p.id === directo) : (cat || []).filter((p) => bolsa.includes(p.id))} cfg={cfg} cuenta={cuenta}
           onQuitar={(id) => (directo ? setDirecto(null) : setBolsa(bolsa.filter((x) => x !== id)))}
           onClose={() => { setBolsaAbierta(false); setDirecto(null); }}
-          onNecesitaCuenta={() => { if (vistaPrevia) { toast("Vista de cliente: aquí el cliente crearía su cuenta y enviaría el pedido. No se envió nada."); return; } try { sessionStorage.setItem("vx-abrir-bolsa", directo ? "d:" + directo : "1"); } catch {} setBolsaAbierta(false); setDirecto(null); setAuth({ modo: "crear", motivo: "Para comprar, crea tu cuenta o ingresa. Tus pares siguen guardados." }); }}
-          onEnviado={(pedido) => { if (directo) setBolsa(bolsa.filter((x) => x !== directo)); else setBolsa([]); setBolsaAbierta(false); setDirecto(null); setDestacar(pedido); setVista("pedidos"); window.scrollTo(0, 0); toast(`Pedido ${pedido} creado. Ahora paga con el QR y sube tu comprobante.`); cargar(); }}
+          onNecesitaCuenta={() => { if (vistaPrevia) { toast("Vista de cliente: aquí el cliente crearía su cuenta y enviaría el pedido. No se envió nada."); return; } try { sessionStorage.setItem("vx-abrir-bolsa", directo ? "d:" + directo : "1"); } catch {} setBolsaAbierta(false); setDirecto(null); setAuth({ modo: "crear", motivo: "Para comprar, crea tu cuenta o ingresa. Tu carrito sigue guardado." }); }}
+          onEnviado={(pedido) => { if (directo) setBolsa(bolsa.filter((x) => x !== directo)); else setBolsa([]); setBolsaAbierta(false); setDirecto(null); const ped = String(pedido).split(","); setDestacar(ped[0]); setVista("pedidos"); window.scrollTo(0, 0); toast(ped.length > 1 ? `Se crearon 2 pedidos: ${ped.join(" y ")}. Paga cada uno con su QR y sube su comprobante.` : `Pedido ${ped[0]} creado. Ahora paga con el QR y sube tu comprobante.`); cargar(); }}
           onError={async (msg) => { toast(msg, "err"); await cargar(); }}
         />
       )}
@@ -389,7 +431,7 @@ function DetallePar({ p, entregas, enBolsa, onAlternar, onComprar, onFotos, onCl
   const [i, setI] = useState(0);
   const [video, setVideo] = useState(null);
   return (
-    <Modal wide title={`${p.marca} ${p.modelo}`} onClose={onClose} footer={<><Btn variant="outline" onClick={onAlternar}>{enBolsa ? <><Trash2 size={15} /> Quitar del carrito</> : <><Plus size={15} /> Añadir al carrito</>}</Btn><Btn onClick={onComprar}><ShoppingBag size={15} /> Lo compro</Btn></>}>
+    <Modal wide title={nombreDe(p)} onClose={onClose} footer={<><Btn variant="outline" onClick={onAlternar}>{enBolsa ? <><Trash2 size={15} /> Quitar del carrito</> : <><Plus size={15} /> Añadir al carrito</>}</Btn><Btn onClick={onComprar}><ShoppingBag size={15} /> {p.esTec ? "Pedir ahora" : "Lo compro"}</Btn></>}>
       <div className="grid sm:grid-cols-2 gap-4">
         <div>
           <FotoFija fotos={p.photos} i={i} setI={setI} alt={`${p.marca} ${p.modelo}`} onTap={() => onFotos(i)} vacio={<ProductPhoto p={p} />} />
@@ -409,18 +451,24 @@ function DetallePar({ p, entregas, enBolsa, onAlternar, onComprar, onFotos, onCl
         <div className="space-y-4">
           <div>
             <div className="vx-d vx-num text-3xl font-extrabold text-slate-900">{bs0(p.precio)}</div>
-            <div className="text-xs text-slate-500 mt-1">Código {p.codigo} · par único</div>
+            {!p.esTec && <div className="text-xs text-slate-500 mt-1">Código {p.codigo} · par único</div>}
           </div>
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+          {p.esTec && (
+            <>
+              <div className="flex flex-wrap gap-1.5">{[p.codigo, p.subcategoria, "Nuevo, sellado"].filter(Boolean).map((t) => <span key={t} className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-800">{t}</span>)}</div>
+              <div className="flex gap-2.5 items-start rounded-xl bg-purple-50 px-3 py-2.5 text-[13px] text-slate-900"><Timer size={18} className="shrink-0 mt-0.5 text-purple-700" /><div><b>Bajo pedido: llega en {nDias(p.dias)} hábil{Number(p.dias) === 1 ? "" : "es"}.</b><br />{AVISO_PEDIDO}</div></div>
+            </>
+          )}
+          {!p.esTec && <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
             {[["Talla", String(p.talla).replace(".", ",")], ["Largo", fcm(p.cm) || "—"], ["Color", p.color], ["Estado", p.estadoFisico], ["Para", p.categoria]].map(([k, v]) => (
               <div key={k}><dt className="text-xs text-slate-500">{k}</dt><dd className="font-semibold text-slate-900">{v}</dd></div>
             ))}
-          </dl>
-          {p.descripcion && <p className="text-sm text-slate-600 leading-relaxed">{p.descripcion}</p>}
+          </dl>}
+          {p.descripcion && <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">{p.descripcion}</p>}
           <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600 space-y-1.5">
             <div className="text-xs font-semibold text-slate-800">Cómo lo recibes</div>
             {entregas.map(({ k, titulo, icon: I }) => <div key={k} className="flex gap-2"><I size={14} className="shrink-0 text-purple-700" /> {titulo}</div>)}
-            <div className="flex gap-2 pt-1.5 border-t border-slate-200"><QrCode size={14} className="shrink-0 text-purple-700" /> Pagas con QR y subes tu comprobante. Se lo lleva quien pague primero.</div>
+            <div className="flex gap-2 pt-1.5 border-t border-slate-200"><QrCode size={14} className="shrink-0 text-purple-700" /> Pagas con QR y subes tu comprobante.{p.esTec ? "" : " Se lo lleva quien pague primero."}</div>
           </div>
         </div>
       </div>
@@ -445,6 +493,9 @@ function Bolsa({ directo = false, pares, cfg, cuenta, onQuitar, onClose, onNeces
   const [verNota, setVerNota] = useState(false);
   const [busy, run] = useBusy();
   const total = pares.reduce((a, p) => a + p.precio, 0);
+  const deTec = pares.filter((p) => p.esTec), deTenis = pares.filter((p) => !p.esTec);
+  const mixto = deTec.length > 0 && deTenis.length > 0;
+  const suma = (l) => l.reduce((a, p) => a + p.precio, 0);
   const destinoFinal = destino === "__otro" ? otroDestino.trim() : destino;
   const pideCi = modo !== "tienda";
   const falta = !pares.length ? "Agrega al menos un par." : modo === "envio" && !destinoFinal ? "Elige a dónde lo enviamos (paso 2)." : cuenta && !recibe.trim() ? "Escribe el nombre de quien recoge (paso 3)." : cuenta && pideCi && ci.trim().length < 4 ? "Escribe el carnet (CI) de quien recoge (paso 3)." : "";
@@ -460,7 +511,7 @@ function Bolsa({ directo = false, pares, cfg, cuenta, onQuitar, onClose, onNeces
     onEnviado(data);
   });
   return (
-    <Modal wide title={directo ? "Comprar este par" : `Mi carrito${pares.length ? ` (${pares.length})` : ""}`} onClose={onClose} footer={pares.length ? (
+    <Modal wide title={directo ? (deTec.length ? "Pedir este producto" : "Comprar este par") : `Mi carrito${pares.length ? ` (${pares.length})` : ""}`} onClose={onClose} footer={pares.length ? (
       <div className="w-full space-y-2">
         {falta && <p className="text-xs text-amber-700 flex items-center gap-1"><AlertTriangle size={13} className="shrink-0" /> {falta}</p>}
         <div className="flex items-center gap-2">
@@ -477,12 +528,13 @@ function Bolsa({ directo = false, pares, cfg, cuenta, onQuitar, onClose, onNeces
         </div>
       ) : (
         <>
-          <Paso n={1} titulo={directo ? "Tu par" : "Tus pares"}>
+          <Paso n={1} titulo={deTec.length ? (directo ? "Tu producto" : "Tus productos") : directo ? "Tu par" : "Tus pares"}>
+            {mixto && <div className="rounded-xl bg-purple-50 px-3 py-2.5 text-sm text-slate-900"><b>Se harán 2 pedidos, con un pago cada uno:</b> tenis {bs0(suma(deTenis))} y tecnología {bs0(suma(deTec))}.</div>}
             <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
               {pares.map((p) => (
                 <div key={p.id} className="flex items-center gap-3 p-2.5">
                   <div className="w-14 h-14 rounded-lg overflow-hidden vx-photo shrink-0"><ProductPhoto p={p} /></div>
-                  <div className="flex-1 min-w-0"><div className="text-sm font-semibold truncate">{p.marca} {p.modelo}</div><div className="text-xs text-slate-500">Talla {String(p.talla).replace(".", ",")}{p.cm ? ` · ${fcm(p.cm)}` : ""} · {p.color}</div></div>
+                  <div className="flex-1 min-w-0"><div className="text-sm font-semibold truncate">{p.marca} {p.modelo}</div><div className="text-xs text-slate-500">{p.esTec ? `Bajo pedido · llega en ${nDias(p.dias)}` : <>Talla {String(p.talla).replace(".", ",")}{p.cm ? ` · ${fcm(p.cm)}` : ""} · {p.color}</>}</div></div>
                   <span className="vx-num text-sm font-semibold">{bs0(p.precio)}</span>
                   <button className="w-9 h-9 grid place-items-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50" onClick={() => onQuitar(p.id)} aria-label={`Quitar ${p.marca} ${p.modelo}`}><Trash2 size={16} /></button>
                 </div>
@@ -548,9 +600,10 @@ function Bolsa({ directo = false, pares, cfg, cuenta, onQuitar, onClose, onNeces
 
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 space-y-1.5">
             <div className="flex gap-2"><QrCode size={15} className="shrink-0 text-purple-700" /><span><b>Después de comprar</b> pagas con QR y subes tu comprobante en <b>Mis pedidos</b>.</span></div>
-            <div className="flex gap-2"><Clock size={15} className="shrink-0 text-purple-700" /><span>Cada par es único: <b>se lo lleva quien pague primero</b>.{modo === "envio" ? " La encomienda se paga al recoger." : ""}</span></div>
+            <div className="flex gap-2"><Clock size={15} className="shrink-0 text-purple-700" /><span>{deTenis.length > 0 && <>Cada par es único: <b>se lo lleva quien pague primero</b>.</>}{modo === "envio" ? " La encomienda se paga al recoger." : ""}{deTenis.length === 0 && modo !== "envio" ? <>Llega en <b>{nDias(Math.max(...deTec.map((p) => Number(p.dias))))} hábiles</b> desde que confirmamos.</> : null}</span></div>
+            {deTec.length > 0 && <div className="flex gap-2"><Timer size={15} className="shrink-0 text-purple-700" /><span><b>Tecnología bajo pedido:</b> {AVISO_PEDIDO}</span></div>}
           </div>
-          {!cuenta && <div className="rounded-xl bg-cyan-50 p-3 text-sm text-cyan-900 flex gap-2"><User size={16} className="shrink-0 mt-0.5" /> Para comprar, crea tu cuenta o ingresa. Tus pares siguen guardados.</div>}
+          {!cuenta && <div className="rounded-xl bg-cyan-50 p-3 text-sm text-cyan-900 flex gap-2"><User size={16} className="shrink-0 mt-0.5" /> Para comprar, crea tu cuenta o ingresa. Tu carrito sigue guardado.</div>}
           <Contacto cfg={cfg} pedido="" mensaje={`Hola VORTEX SNEAKERS, tengo una duda sobre ${pares.map((p) => `${p.marca} ${p.modelo} (${p.codigo})`).join(", ")}.`} texto="¿Tienes alguna duda? Escríbenos" />
         </>
       )}
@@ -662,8 +715,9 @@ function estadoPedido(items) {
   const v = conVenta?.venta || null;
   const comp = items.find((x) => x.comprobante)?.comprobante || null;
   const cancelado = !porPagar.length && !apartados.length && !v;
+  const tec = items.some((x) => x.bajo_pedido);
   const punto = items.find((x) => x.punto)?.punto || null; // dirección de la tienda (solo si ya pagó)
-  return { porPagar, libres, apartados, v, comp, cancelado, punto, envio: items[0].envio || {}, vence: porPagar[0]?.vence };
+  return { porPagar, libres, apartados, v, comp, cancelado, punto, tec, envio: items[0].envio || {}, vence: porPagar[0]?.vence };
 }
 
 /** Un paso numerado del proceso de compra */
@@ -687,14 +741,15 @@ function Contacto({ cfg, pedido, texto = "¿Tienes dudas? Escríbenos", mensaje 
 }
 
 function Seguimiento({ est }) {
-  const { v, comp, envio } = est;
+  const { v, comp, envio, tec } = est;
   const enCbba = envio.modo === "cochabamba";
   const enTienda = envio.modo === "tienda";
   const etapa = v?.entrega || "";
   const pasos = [
     { t: "Pedido recibido", ok: true },
-    { t: v ? "Pago aprobado" : comp?.estado === "En revisión" ? "Pago en revisión" : "Pago", ok: !!v, sub: !v ? (comp?.estado === "En revisión" ? "Estamos verificando" : "Esperando tu pago") : "" },
-    { t: "Preparando", ok: enTienda ? ["Preparando", ...ETAPAS_LISTO].includes(etapa) : ETAPAS_LISTO.includes(etapa) },
+    { t: v ? "Pago aprobado" : comp?.estado === "En revisión" ? "Pago en revisión" : "Pago", ok: !!v, sub: !v ? (comp?.estado === "En revisión" ? (tec ? "Confirmando que haya" : "Estamos verificando") : "Esperando tu pago") : "" },
+    tec ? { t: EN_CAMINO, ok: ["Preparando", ...ETAPAS_LISTO].includes(etapa), sub: !v ? "" : etapa === EN_CAMINO ? "Ya viene" : ["Preparando", ...ETAPAS_LISTO].includes(etapa) ? "" : "Lo estamos pidiendo" }
+    : { t: "Preparando", ok: enTienda ? ["Preparando", ...ETAPAS_LISTO].includes(etapa) : ETAPAS_LISTO.includes(etapa) },
     enTienda
       ? { t: "Listo para recoger", ok: ETAPAS_LISTO.includes(etapa), sub: "" }
       : { t: enCbba ? "En la paquetería" : "Enviado", ok: etapa === "Enviado" || etapa === "Entregado", sub: v?.fecha_envio && !(etapa === "Enviado" || etapa === "Entregado") ? `Fecha: ${fdate(v.fecha_envio)}` : "" },
@@ -751,7 +806,7 @@ function BotonesArchivo({ onFiles, varios = true }) {
   );
 }
 
-function SubirComprobante({ pedido, total, varios = false, toast, onListo }) {
+function SubirComprobante({ pedido, total, varios = false, tec = false, toast, onListo }) {
   const [files, setFiles] = useState([]);
   const [monto, setMonto] = useState(total ? String(total) : "");
   const [busy, run] = useBusy();
@@ -766,7 +821,7 @@ function SubirComprobante({ pedido, total, varios = false, toast, onListo }) {
     const { data: res, error } = await supabase.rpc("cliente_subir_comprobante", { p_pedido: pedido, p_rutas: rutas, p_monto: monto === "" ? null : Number(monto) });
     if (error) { await supabase.storage.from(BUCKET_COMPROBANTES).remove(rutas); toast(mensajeError(error), "err"); return; }
     if (res?.perdidos > 0) toast(res.apartados ? `Recibimos tu pago. ${res.perdidos === 1 ? "Un par lo pagó" : `${res.perdidos} pares los pagó`} otra persona antes; te contactaremos por la diferencia.` : "Recibimos tu pago, pero otra persona pagó antes esos pares. Te contactaremos para devolverte tu dinero.", "err");
-    else toast("¡Listo! Tus pares quedaron apartados. Te avisamos cuando verifiquemos el pago.");
+    else toast(tec ? "¡Listo! Recibimos tu pago. Confirmamos que esté disponible y te avisamos." : "¡Listo! Tus pares quedaron apartados. Te avisamos cuando verifiquemos el pago.");
     setFiles([]);
     onListo();
   });
@@ -857,10 +912,11 @@ function MisPedidos({ onVolver, toast, recargarCatalogo, cfg, destacar = "" }) {
             const porCobrar = libres.reduce((a, x) => a + Number(x.par.precio || 0), 0);
             const enRevision = comp?.estado === "En revisión" && apartados.length > 0;
             const rechazado = est.cancelado && comp?.estado === "Rechazado";
+            const sinStock = rechazado && est.tec && String(comp.motivo || "").startsWith(MOTIVO_SIN_STOCK);
             return (
               <section key={k} ref={(el) => { if (el && k === destacar) setTimeout(() => el.scrollIntoView({ block: "start" }), 50); }} className={`bg-white rounded-xl border overflow-hidden ${k === destacar ? "border-purple-400 ring-2 ring-purple-200" : "border-slate-200"}`}>
                 <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
-                  <div><div className="text-sm font-semibold text-slate-900">Pedido {k}</div><div className="text-xs text-slate-500">{fdate(items[0].creado)}</div></div>
+                  <div><div className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">Pedido {k}{est.tec && <span className="rounded-md bg-purple-700 text-white text-[10px] font-bold px-1.5 py-0.5">Bajo pedido</span>}</div><div className="text-xs text-slate-500">{fdate(items[0].creado)}</div></div>
                   <div className="text-xs text-slate-600 flex items-center gap-1"><MapPin size={12} />{textoEntrega(est.envio)}</div>
                 </div>
                 {est.cancelado ? (
@@ -896,12 +952,12 @@ function MisPedidos({ onVolver, toast, recargarCatalogo, cfg, destacar = "" }) {
                     return (
                       <div key={x.reserva} className="flex items-center gap-3 p-3">
                         <div className={`w-14 h-14 rounded-lg overflow-hidden vx-photo shrink-0 ${x.estado === "Cancelada" || vendido ? "opacity-50" : ""}`}>
-                          <ProductPhoto p={{ codigo: x.par.codigo, marca: x.par.marca, modelo: x.par.modelo, hex: colorHex(x.par.color), photos: x.par.foto ? [{ id: x.par.foto, url: fotoUrl(x.par.foto) }] : [] }} />
+                          <ProductPhoto p={{ codigo: x.par.codigo, marca: x.par.marca, modelo: x.par.modelo, esTec: x.bajo_pedido, subcategoria: x.par.subcategoria, hex: colorHex(x.par.color), photos: x.par.foto ? [{ id: x.par.foto, url: fotoUrl(x.par.foto) }] : [] }} />
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className={`text-sm font-semibold truncate ${x.estado === "Cancelada" || vendido ? "text-slate-400 line-through" : ""}`}>{x.par.marca} {x.par.modelo}</div>
-                          <div className="text-xs text-slate-500">Talla {String(x.par.talla).replace(".", ",")}{x.par.cm ? ` · ${fcm(x.par.cm)}` : ""} · {bs0(x.par.precio)}</div>
-                          {vendido && <div className="text-xs text-rose-600 font-medium">Ya lo compró otra persona. No lo pagues.</div>}
+                          <div className="text-xs text-slate-500">{x.bajo_pedido ? `Llega en ${nDias(x.par.dias)}` : `Talla ${String(x.par.talla).replace(".", ",")}${x.par.cm ? ` · ${fcm(x.par.cm)}` : ""}`} · {bs0(x.par.precio)}</div>
+                          {vendido && <div className="text-xs text-rose-600 font-medium">{x.bajo_pedido ? "Se agotó en el proveedor. No lo pagues." : "Ya lo compró otra persona. No lo pagues."}</div>}
                           {x.estado === "Cancelada" && x.obs && !rechazado && !est.cancelado && <div className="text-xs text-rose-600">{x.obs}</div>}
                         </div>
                         {x.estado === "Por pagar" && <Btn size="sm" variant="ghost" disabled={busy} onClick={() => cancelar(x)}>Quitar</Btn>}
@@ -914,16 +970,17 @@ function MisPedidos({ onVolver, toast, recargarCatalogo, cfg, destacar = "" }) {
                   </div>
                 )}
                 <div className="px-4 py-3 border-t border-slate-100 space-y-3 empty:hidden">
-                  {enRevision && <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5 text-sm text-amber-900 flex gap-2"><Clock size={16} className="shrink-0 mt-0.5" /><span><b>Pago en revisión.</b> Tus pares ya están apartados.</span></div>}
+                  {enRevision && <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5 text-sm text-amber-900 flex gap-2"><Clock size={16} className="shrink-0 mt-0.5" /><span><b>Pago en revisión.</b> {est.tec ? "Estamos confirmando que esté disponible y te avisamos. Si no hay, te devolvemos el dinero." : "Tus pares ya están apartados."}</span></div>}
                   {enRevision && (comp.n || 0) < 6 && <AgregarComprobante pedido={k} toast={toast} onListo={cargar} />}
-                  {rechazado && <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2.5 text-sm text-rose-800 flex gap-2"><AlertTriangle size={16} className="shrink-0 mt-0.5" /><span><b>Pago no aprobado:</b> {comp.motivo}.</span></div>}
-                  {v && comp?.estado === "Aprobado" && <div className="rounded-xl bg-cyan-50 border border-cyan-200 px-3 py-2.5 text-sm text-cyan-900 flex gap-2"><CheckCircle2 size={16} className="shrink-0 mt-0.5" /><span><b>¡Pago aprobado!</b> {est.envio.modo === "tienda" ? "Aquí verás cuándo está listo para recoger." : "Aquí verás tu envío."}</span></div>}
+                  {sinStock && <div className="rounded-xl bg-purple-50 border border-purple-200 px-3 py-2.5 text-sm text-slate-900 flex gap-2"><RefreshCw size={16} className="shrink-0 mt-0.5 text-purple-700" /><span><b>No está disponible: te devolvemos tu dinero.</b> El proveedor ya no tiene este producto. Escríbenos para coordinar la devolución.</span></div>}
+                  {rechazado && !sinStock && <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2.5 text-sm text-rose-800 flex gap-2"><AlertTriangle size={16} className="shrink-0 mt-0.5" /><span><b>Pago no aprobado:</b> {comp.motivo}.</span></div>}
+                  {v && comp?.estado === "Aprobado" && <div className="rounded-xl bg-cyan-50 border border-cyan-200 px-3 py-2.5 text-sm text-cyan-900 flex gap-2"><CheckCircle2 size={16} className="shrink-0 mt-0.5" /><span><b>¡Pago aprobado!</b> {est.tec && v.entrega !== "Entregado" ? "Tu producto está confirmado. " : ""}{est.envio.modo === "tienda" ? "Aquí verás cuándo está listo para recoger." : "Aquí verás tu envío."}</span></div>}
                   {(enRevision || rechazado || (v && comp)) && <Contacto cfg={cfg} pedido={k} texto={rechazado ? "Escríbenos" : "¿Dudas sobre tu pedido? Escríbenos"} />}
                   {porPagar.length > 0 && !enRevision && (libres.length ? (
                     <>
                       <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5 text-sm text-amber-900">
                         <div className="font-semibold flex items-center gap-1.5"><AlertTriangle size={15} className="shrink-0" /> Falta tu pago</div>
-                        <div className="text-xs mt-0.5">Se lo lleva quien pague primero. Paga antes del <b>{ftime(est.vence)}</b>.</div>
+                        <div className="text-xs mt-0.5">{est.tec ? "" : "Se lo lleva quien pague primero. "}Paga antes del <b>{ftime(est.vence)}</b>.</div>
                       </div>
                       <h4 className="flex items-center gap-2 text-sm font-bold text-slate-900"><span className="w-6 h-6 rounded-full bg-slate-900 text-white grid place-items-center text-xs">1</span>Paga con QR</h4>
                       {(() => {
@@ -931,21 +988,21 @@ function MisPedidos({ onVolver, toast, recargarCatalogo, cfg, destacar = "" }) {
                         const sinQr = libres.some((x) => !x.qr);
                         if (qt && (libres.length > 1 || sinQr)) return (
                           <>
-                            <button onClick={() => setQrAbierto({ ruta: qt.ruta, monto: qt.monto, nombre: qt.nombre, pares: libres.map((x) => x.par), total: Number(qt.total), todo: true })} className="w-full flex items-center gap-3 rounded-xl bg-purple-700 hover:bg-purple-800 text-white px-3 py-3 text-left">
+                            <button onClick={() => setQrAbierto({ ruta: qt.ruta, monto: qt.monto, nombre: qt.nombre, pares: libres.map((x) => x.par), tec: est.tec, total: Number(qt.total), todo: true })} className="w-full flex items-center gap-3 rounded-xl bg-purple-700 hover:bg-purple-800 text-white px-3 py-3 text-left">
                               <span className="w-10 h-10 rounded-lg bg-white grid place-items-center text-purple-700 shrink-0"><QrCode size={22} /></span>
-                              <span className="flex-1 min-w-0"><span className="block text-sm font-semibold">Pagar todo con un QR · {bs0(qt.total)}</span><span className="block text-xs text-purple-100">{libres.length > 1 ? `Los ${libres.length} pares en un solo pago` : "Paga tu par con este QR"}</span></span>
+                              <span className="flex-1 min-w-0"><span className="block text-sm font-semibold">Pagar todo con un QR · {bs0(qt.total)}</span><span className="block text-xs text-purple-100">{libres.length > 1 ? `Los ${libres.length} ${est.tec ? "productos" : "pares"} en un solo pago` : est.tec ? "Paga tu producto con este QR" : "Paga tu par con este QR"}</span></span>
                               <ChevronRight size={18} />
                             </button>
-                            {libres.length > 1 && !sinQr && <details className="text-sm"><summary className="cursor-pointer text-xs font-semibold text-slate-600 py-1">O paga cada par por separado</summary><div className="pt-2"><PagosQr items={libres} onAbrir={setQrAbierto} /></div></details>}
+                            {libres.length > 1 && !sinQr && <details className="text-sm"><summary className="cursor-pointer text-xs font-semibold text-slate-600 py-1">O paga cada {est.tec ? "producto" : "par"} por separado</summary><div className="pt-2"><PagosQr items={libres} onAbrir={setQrAbierto} /></div></details>}
                           </>
                         );
                         return <PagosQr items={libres} onAbrir={setQrAbierto} />;
                       })()}
                       <h4 className="flex items-center gap-2 text-sm font-bold text-slate-900 pt-1"><span className="w-6 h-6 rounded-full bg-slate-900 text-white grid place-items-center text-xs">2</span>Sube tu comprobante</h4>
-                      <SubirComprobante pedido={k} total={porCobrar} varios={new Set(libres.map((x) => x.qr?.ruta || x.reserva)).size > 1} toast={toast} onListo={subido} />
+                      <SubirComprobante pedido={k} total={porCobrar} varios={new Set(libres.map((x) => x.qr?.ruta || x.reserva)).size > 1} tec={est.tec} toast={toast} onListo={subido} />
                     </>
                   ) : (
-                    <p className="text-sm text-rose-700">Los pares de este pedido ya los compró otra persona. Quítalos y elige otros en el catálogo.</p>
+                    <p className="text-sm text-rose-700">{est.tec ? "Los productos de este pedido se agotaron en el proveedor. Quítalos y elige otros en el catálogo." : "Los pares de este pedido ya los compró otra persona. Quítalos y elige otros en el catálogo."}</p>
                   ))}
                 </div>
               </section>
@@ -974,7 +1031,7 @@ function PagosQr({ items, onAbrir }) {
           <span className="w-10 h-10 rounded-lg bg-white grid place-items-center text-purple-700 shrink-0"><QrCode size={22} /></span>
           <span className="flex-1 min-w-0">
             <span className="block text-sm font-semibold text-purple-900">Pagar con QR{q.monto ? ` · ${bs0(q.monto)}` : ""}</span>
-            <span className="block text-xs text-purple-800 truncate">{q.pares.length === 1 ? `${q.pares[0].marca} ${q.pares[0].modelo}` : `Para ${q.pares.length} pares: paga una vez por cada par`}</span>
+            <span className="block text-xs text-purple-800 truncate">{q.pares.length === 1 ? `${q.pares[0].marca} ${q.pares[0].modelo}` : `Para ${q.pares.length} ${items.some((x) => x.bajo_pedido) ? "productos: paga una vez por cada uno" : "pares: paga una vez por cada par"}`}</span>
           </span>
           <ChevronRight size={18} className="text-purple-700" />
         </button>
@@ -999,12 +1056,12 @@ function PagarQr({ qr, onClose, toast }) {
     <Modal title="Pagar con QR" onClose={onClose} footer={<><Btn variant="ghost" onClick={onClose}>Cerrar</Btn><Btn disabled={busy} onClick={descargar}>{busy ? <Spinner /> : <Download size={15} />} Guardar QR</Btn></>}>
       <div className="rounded-xl bg-white border border-slate-200 p-3"><img src={url} alt="Código QR para pagar" className="w-full h-auto" /></div>
       {qr.todo ? (
-        qr.monto ? <div className="text-center"><div className="text-xs text-slate-500">Monto a pagar ({n === 1 ? "tu par" : `los ${n} pares`})</div><div className="vx-d text-3xl font-bold text-slate-900">{bs0(qr.monto)}</div></div>
-          : <div className="text-center"><div className="text-xs text-slate-500">Escribe en tu banco el total{n > 1 ? ` de los ${n} pares` : ""}</div><div className="vx-d text-3xl font-bold text-slate-900">{bs0(qr.total)}</div></div>
+        qr.monto ? <div className="text-center"><div className="text-xs text-slate-500">Monto a pagar ({n === 1 ? (qr.tec ? "tu producto" : "tu par") : `los ${n} ${qr.tec ? "productos" : "pares"}`})</div><div className="vx-d text-3xl font-bold text-slate-900">{bs0(qr.monto)}</div></div>
+          : <div className="text-center"><div className="text-xs text-slate-500">Escribe en tu banco el total{n > 1 ? ` de los ${n} ${qr.tec ? "productos" : "pares"}` : ""}</div><div className="vx-d text-3xl font-bold text-slate-900">{bs0(qr.total)}</div></div>
       ) : qr.monto ? (
         <div className="text-center"><div className="text-xs text-slate-500">Monto a pagar{n > 1 ? " por cada par" : ""}</div><div className="vx-d text-3xl font-bold text-slate-900">{bs0(qr.monto)}</div>{n > 1 && <div className="text-xs text-slate-500">Son {n} pares: paga {n} veces o un total de <b>{bs0(qr.monto * n)}</b> si tu banco permite cambiar el monto.</div>}</div>
       ) : (
-        <div className="text-center text-sm text-slate-600">Escribe en tu banco el monto del par: <b>{qr.pares.map((p) => bs0(p.precio)).join(" + ")}</b></div>
+        <div className="text-center text-sm text-slate-600">Escribe en tu banco el monto: <b>{qr.pares.map((p) => bs0(p.precio)).join(" + ")}</b></div>
       )}
       <ol className="text-sm text-slate-700 space-y-1.5 list-decimal pl-5">
         <li>Abre la app de tu banco y elige <b>Pagar con QR</b>.</li>

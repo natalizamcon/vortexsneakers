@@ -126,13 +126,13 @@ export function QrManagerModal({ db, actions, onClose, toast }) {
     if (hayLibre) return [];
     const g = new Map();
     db.reservations.filter((r) => r.web && r.estado === "Por pagar").forEach((r) => {
-      const p = db.products.find((x) => x.id === r.productId);
+      const p = db.todos.find((x) => x.id === r.productId);
       if (!p || p.estado !== "Disponible") return;
       const a = g.get(r.pedidoWeb) || { n: 0, total: 0 };
-      g.set(r.pedidoWeb, { n: a.n + 1, total: a.total + Number(p.precio) });
+      g.set(r.pedidoWeb, { n: a.n + 1, total: a.total + Number(r.precio ?? p.precio), tec: r.bajoPedido });
     });
     const montos = new Set(db.qrs.map((q) => Number(q.monto)));
-    return [...new Set([...g.values()].filter((x) => x.n > 1 && !montos.has(x.total)).map((x) => x.total))].sort((a, b) => a - b);
+    return [...new Set([...g.values()].filter((x) => (x.n > 1 || x.tec) && !montos.has(x.total)).map((x) => x.total))].sort((a, b) => a - b);
   }, [db.reservations, db.products, db.qrs, hayLibre]);
   const [editar, setEditar] = useState(null); // { qr, nombre, monto }
   const [asignar, setAsignar] = useState(null); // qr

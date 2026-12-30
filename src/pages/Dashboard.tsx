@@ -15,13 +15,13 @@ export function Dashboard({ db, m, go, userName, setModal }) {
     const inR = (f) => f >= start && f <= end;
     return { semana: fdate(start).slice(0, 5), ingresos: sum(db.payments.filter((p) => !p.anulado && inR(p.fecha)), (p) => p.monto), gastos: sum(db.expenses.filter((e) => !e.anulado && inR(e.fecha)), (e) => e.monto) };
   }), [db]);
-  const by = (key) => { const o = {}; m.active.forEach((s) => { const k = key(s); o[k] = o[k] || { name: k, ventas: 0, pares: 0 }; o[k].ventas += saleTotal(s); o[k].pares += s.items.length; }); return Object.values(o).sort((a, b) => b.ventas - a.ventas); };
+  const by = (key) => { const o: any = {}; m.active.forEach((s) => { const k = key(s); o[k] = o[k] || { name: k, ventas: 0, pares: 0 }; o[k].ventas += saleTotal(s); o[k].pares += s.items.filter((i) => !i.bajoPedido).length; }); return Object.values<any>(o).sort((a, b) => b.ventas - a.ventas); };
   const canal = by((s) => s.canal), socio = by((s) => userName(s.socio));
   const vivos = db.products.filter((p) => p.estado !== "Eliminado");
   const origen = ["Americano", "Coreano"].map((o) => { const all = vivos.filter((p) => p.origen === o); const v = all.filter((p) => p.estado === "Vendido").length; return { name: o, vendidos: v, total: all.length, rot: all.length ? Math.round((v / all.length) * 100) : 0 }; });
-  const tallas = [...new Set(vivos.map((p) => p.talla))].sort((a, b) => a - b).map((t) => ({ talla: String(t), Disponibles: vivos.filter((p) => p.talla === t && p.estado !== "Vendido").length, Vendidos: vivos.filter((p) => p.talla === t && p.estado === "Vendido").length }));
+  const tallas = [...new Set<number>(vivos.map((p) => p.talla))].sort((a, b) => a - b).map((t) => ({ talla: String(t), Disponibles: vivos.filter((p) => p.talla === t && p.estado !== "Vendido").length, Vendidos: vivos.filter((p) => p.talla === t && p.estado === "Vendido").length }));
   const slow = db.products.filter((p) => p.estado === "Disponible" && diffDays(p.fechaIngreso, TODAY) >= db.config.diasBajaRotacion);
-  const expiring = db.reservations.filter((r) => r.estado === "Activa" && (new Date(r.vence) - NOW) / 3600000 < 12);
+  const expiring = db.reservations.filter((r) => r.estado === "Activa" && (new Date(r.vence).getTime() - NOW) / 3600000 < 12);
   const pendOrders = db.sales.filter((s) => s.estado === "Activa" && s.pedido !== "Entregado");
   const owing = m.active.filter((s) => saleTotal(s) - paidOf(db, s.id) > 0);
   const pct = m.inversion ? Math.min(100, Math.round((m.recuperado / m.inversion) * 100)) : 0;
@@ -57,7 +57,7 @@ export function Dashboard({ db, m, go, userName, setModal }) {
           <p className="text-xs text-slate-500 mb-4">Cada cifra mide algo distinto. Ninguna se suma con otra.</p>
           <div className="grid sm:grid-cols-3 gap-3">
             {[
-              ["Ventas registradas", m.ventas, `${m.paresVendidos} par${m.paresVendidos === 1 ? "" : "es"} vendido${m.paresVendidos === 1 ? "" : "s"} · ${m.paresRegalo} regalado${m.paresRegalo === 1 ? "" : "s"}`, "slate"],
+              ["Ventas registradas", m.ventas, `${m.paresVendidos} par${m.paresVendidos === 1 ? "" : "es"} vendido${m.paresVendidos === 1 ? "" : "s"} · ${m.paresRegalo} regalado${m.paresRegalo === 1 ? "" : "s"}${m.tecVendidos ? ` · ${m.tecVendidos} de tecnología` : ""}`, "slate"],
               ["Dinero cobrado", m.cobrado, `Incluye ${bs0(m.adelantos)} en adelantos de reservas`, "teal"],
               ["Por cobrar", m.pendiente, `${owing.length} ventas con saldo`, "rose"],
               ["Costo de lo vendido", m.costoVendido, m.costoRegalos > 0 ? `Vendidos ${bs0(m.costoVendidas)} + regalos ${bs0(m.costoRegalos)}` : "Costo de fardo de cada par vendido", "slate"],
@@ -121,7 +121,7 @@ export function Dashboard({ db, m, go, userName, setModal }) {
               [Truck, `${pendOrders.length} pedidos sin entregar`, "pedidos", "slate"],
               [CreditCard, `${owing.length} ventas con saldo: ${bs0(m.pendiente)}`, "ventas", "rose"],
               [AlertTriangle, `${slow.length} pares con ${db.config.diasBajaRotacion}+ días sin venderse`, "inventario", "amber"],
-            ].map(([I, t, to, tone], i) => (
+            ].map(([I, t, to, tone]: any, i) => (
               <li key={i}><button onClick={() => go(to)} className="w-full flex items-center gap-3 rounded-lg px-3 py-2.5 bg-slate-50 hover:bg-slate-100 text-left">
                 <I size={16} className={tone === "lila" ? "text-purple-600" : tone === "rose" ? "text-rose-500" : tone === "amber" ? "text-amber-500" : "text-slate-500"} />
                 <span className="flex-1">{t}</span><ChevronRight size={15} className="text-slate-400" />

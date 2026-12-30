@@ -23,6 +23,7 @@ export function mensajeError(e: any): string {
   if (/Invalid login credentials/i.test(m)) return "Correo o contraseña incorrectos.";
   if (/Email not confirmed/i.test(m)) return "Ese usuario no está confirmado. En Supabase marca “Auto Confirm User” al crearlo.";
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return "Sin conexión. Revisa tu internet e inténtalo otra vez.";
+  if (/productos_prov_codigo_uq/i.test(m)) return "Ya tienes otro producto con ese código del proveedor.";
   if (/clientes_telefono_uq/i.test(m)) return "Ya existe un cliente con ese teléfono.";
   if (/reservas_una_activa/i.test(m)) return "Ese par ya tiene una reserva activa.";
   if (/venta_items_un_par/i.test(m)) return "Ese par ya está en otra venta.";
@@ -48,6 +49,9 @@ export async function comprimirImagen(file: File, max = 1600, calidad = 0.82): P
     canvas.height = Math.round(bmp.height * escala);
     const ctx = canvas.getContext("2d");
     if (!ctx) return file;
+    // Fondo blanco: las fotos con fondo transparente no quedan en negro
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
     return await new Promise<Blob>((res) => canvas.toBlob((b) => res(b || file), "image/jpeg", calidad));
   } catch {

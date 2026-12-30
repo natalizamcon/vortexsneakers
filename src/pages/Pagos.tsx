@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { CheckCircle2, X, FileText, Phone, MapPin, Truck, AlertTriangle } from "lucide-react";
 import { Btn, Field, Input, Select, Modal, Note, ProductPhoto, Spinner, useBusy } from "../components/ui";
-import { bs0, fdate, ftime, addDays, TODAY } from "../lib/utils";
+import { bs0, fdate, ftime, addDays, TODAY, detalleCorto, MOTIVO_SIN_STOCK } from "../lib/utils";
 import { waLink } from "./Sales";
 
 export const entregaWeb = (e) => {
@@ -24,11 +24,16 @@ export function RevisarPagoModal({ db, comprobanteId, actions, client, onClose, 
   const [motivo, setMotivo] = useState("");
   const [busy, run] = useBusy();
   const reservas = c ? db.reservations.filter((r) => r.pedidoWeb === c.pedido && r.estado === "Activa") : [];
-  const pares = reservas.map((r) => ({ r, p: db.products.find((p) => p.id === r.productId) })).filter((x) => x.p);
-  const total = pares.reduce((a, x) => a + x.p.precio, 0);
+  const pares = reservas.map((r) => ({ r, p: db.todos.find((p) => p.id === r.productId) })).filter((x) => x.p);
+  // Tecnología: vale el precio que vio el cliente al pedir, aunque después haya cambiado la lista
+  const precioDe = (x) => x.r.precio ?? x.p.precio;
+  const total = pares.reduce((a, x) => a + precioDe(x), 0);
+  const esTec = reservas.some((r) => r.bajoPedido);
+  const [confirmado, setConfirmado] = useState(!!c?.provConfirmado);
+  const costoSubio = pares.filter((x) => x.p.esTec && x.p.costoCompra >= precioDe(x));
   const adelantos = db.payments.filter((pg) => reservas.some((r) => r.id === pg.reservaId) && !pg.anulado && !pg.ventaId).reduce((a, pg) => a + pg.monto, 0);
   const metodos = db.config.metodos.length ? db.config.metodos : ["QR"];
-  const [d, setD] = useState({ monto: String(Math.max(0, total - adelantos) || ""), metodo: metodos.includes("QR") ? "QR" : metodos[0], fecha: addDays(TODAY, 1), guia: "" });
+  const [d, setD] = useState({ monto: String(Math.max(0, total - adelantos) || ""), metodo: metodos.includes("QR") ? "QR" : metodos[0], fecha: addDays(TODAY, esTec ? Math.max(1, ...pares.map((x) => x.p.diasEntrega ?? db.config.tecDias)) : 1), guia: "" });
   useEffect(() => {
     let vivo = true;
     const lista = c?.archivos || [];
@@ -50,7 +55,7 @@ export function RevisarPagoModal({ db, comprobanteId, actions, client, onClose, 
       <Btn variant="danger" disabled={busy || motivo.trim().length < 4} onClick={() => run(async () => { if (await actions.rechazarPago(c, motivo.trim())) onClose(); })}>{busy ? <Spinner /> : <X size={15} />} Rechazar comprobante</Btn>
     </> : <>
       <Btn variant="danger" disabled={!puedeAprobar} onClick={() => setRechazar(true)}><X size={15} /> Rechazar</Btn>
-      <Btn disabled={busy || !puedeAprobar || montoMal} onClick={() => run(async () => { if (await actions.aprobarPago(c, d)) onClose(); })}>{busy ? <Spinner /> : <CheckCircle2 size={15} />} Aprobar pago</Btn>
+      <Btn disabled={busy || !puedeAprobar || montoMal || (esTec && !confirmado)} onClick={() => run(async () => { if (await actions.aprobarPago(c, { ...d, confirmado: esTec && confirmado })) onClose(); })}>{busy ? <Spinner /> : <CheckCircle2 size={15} />} Aprobar pago</Btn>
     </>}>
       <div className="grid sm:grid-cols-2 gap-4">
         <div>
@@ -85,8 +90,8 @@ export function RevisarPagoModal({ db, comprobanteId, actions, client, onClose, 
             {pares.map(({ r, p }) => (
               <div key={r.id} className="flex items-center gap-2.5 p-2">
                 <div className="w-12 h-9 rounded overflow-hidden vx-photo shrink-0"><ProductPhoto p={p} /></div>
-                <div className="flex-1 min-w-0 text-sm"><div className="font-medium truncate">{p.codigo} · {p.marca} {p.modelo}</div><div className="text-xs text-slate-500">Talla {p.talla}</div></div>
-                <span className="vx-num text-sm font-semibold">{bs0(p.precio)}</span>
+                <div className="flex-1 min-w-0 text-sm"><div className="font-medium truncate">{p.codigo} · {p.marca} {p.modelo}</div><div className="text-xs text-slate-500">{detalleCorto(p)}{p.esTec ? ` · te cuesta ${bs0(p.costoCompra)}` : ""}</div></div>
+                <span className="vx-num text-sm font-semibold">{bs0(precioDe({ r, p }))}</span>
               </div>
             ))}
             {!pares.length && <p className="p-3 text-sm text-slate-500">Este pedido ya no tiene pares apartados.</p>}
@@ -99,20 +104,27 @@ export function RevisarPagoModal({ db, comprobanteId, actions, client, onClose, 
           ) : rechazar ? (
             <div className="space-y-2">
               <Field label="¿Por qué lo rechazas? (el cliente lo verá)"><Input value={motivo} maxLength={200} autoFocus onChange={(e) => setMotivo(e.target.value)} placeholder="Ej.: el monto no coincide" /></Field>
-              <div className="flex flex-wrap gap-1.5">{MOTIVOS.map((m) => <button key={m} onClick={() => setMotivo(m)} className="text-xs rounded-full border border-slate-300 px-2.5 py-1 hover:bg-slate-50">{m}</button>)}</div>
-              <p className="text-xs text-slate-500">El pedido se cancela y los pares vuelven al catálogo. El cliente verá el motivo y tu WhatsApp.</p>
+              <div className="flex flex-wrap gap-1.5">{(esTec ? [MOTIVO_SIN_STOCK, ...MOTIVOS] : MOTIVOS).map((m) => <button key={m} onClick={() => setMotivo(m)} className="text-xs rounded-full border border-slate-300 px-2.5 py-1 hover:bg-slate-50">{m}</button>)}</div>
+              <p className="text-xs text-slate-500">{esTec ? "El pedido se cancela. Si eliges “El proveedor ya no lo tiene”, el cliente ve el aviso de devolución: recuerda devolverle su dinero." : "El pedido se cancela y los pares vuelven al catálogo. El cliente verá el motivo y tu WhatsApp."}</p>
             </div>
           ) : !pares.length ? (
             <Note tone="rose">Este pedido ya no tiene pares apartados: otra persona pagó primero. Recházalo (ej.: “otra persona pagó primero, te devolvemos tu dinero”) y escríbele al cliente. Si ya registraste la venta a mano, toca <b>Aprobar pago</b> solo para cerrar el comprobante.</Note>
           ) : (
             <>
+              {esTec && (
+                <label className={`flex items-start gap-3 rounded-xl px-3 py-2.5 cursor-pointer border ${confirmado ? "bg-cyan-50 border-cyan-300" : "bg-amber-50 border-amber-300"}`}>
+                  <input type="checkbox" className="mt-0.5 w-5 h-5 accent-purple-700" checked={confirmado} onChange={(e) => setConfirmado(e.target.checked)} />
+                  <span><span className="block text-sm font-semibold text-slate-900">Ya confirmé con el proveedor que lo tiene</span><span className="block text-xs text-slate-600">Es bajo pedido: revisa que haya en Cochabamba antes de aprobar. Si no hay, toca <b>Rechazar</b>.</span></span>
+                </label>
+              )}
+              {costoSubio.length > 0 && <Note tone="rose">Ojo: {costoSubio.map((x) => x.p.codigo).join(", ")} ahora te cuesta igual o más de lo que pagó el cliente.</Note>}
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Monto que llegó (Bs)" hint={montoMal ? "No puede ser mayor al total." : "Revisa que coincida con tu banco."}><Input type="number" inputMode="decimal" value={d.monto} onChange={(e) => setD({ ...d, monto: e.target.value })} /></Field>
                 <Field label="Método"><Select value={d.metodo} onChange={(e) => setD({ ...d, metodo: e.target.value })} options={metodos} /></Field>
                 <Field label={envio.modo === "cochabamba" ? "Fecha en que lo dejas en paquetería" : "Fecha de envío"}><Input type="date" value={d.fecha} min={TODAY} onChange={(e) => setD({ ...d, fecha: e.target.value })} /></Field>
                 <Field label="N.º de guía (opcional)" hint="Puedes ponerlo después."><Input value={d.guia} maxLength={80} onChange={(e) => setD({ ...d, guia: e.target.value })} placeholder="Ej.: 123456" /></Field>
               </div>
-              <p className="text-xs text-slate-500 flex items-start gap-1.5"><Truck size={13} className="mt-0.5 shrink-0" /><span>Al aprobar se registra la venta, los pares pasan al historial, el cliente ve su envío en “Mis pedidos” y <b>la foto del comprobante se borra</b>.</span></p>
+              <p className="text-xs text-slate-500 flex items-start gap-1.5"><Truck size={13} className="mt-0.5 shrink-0" /><span>Al aprobar se registra la venta, {esTec ? "el producto sigue en la tienda" : "los pares pasan al historial"}, el cliente ve su envío en “Mis pedidos” y <b>la foto del comprobante se borra</b>.</span></p>
             </>
           )}
         </div>

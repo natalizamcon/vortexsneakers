@@ -2953,6 +2953,716 @@ end $$;
 grant execute on function public.registrar_cuenta_cliente(text, text, text, text, text, text) to anon, authenticated;
 grant execute on function public.cliente_cambiar_celular(text) to authenticated;
 
+-- =====================================================================
+--  TECNOLOGÍA BAJO PEDIDO (proveedor Digicorp)
+--  • Los productos son "Tenis" (V001…, únicos) o "Tecnología" (T001…, bajo pedido).
+--  • La tecnología NO es única: no se aparta, no se marca vendida y se puede
+--    vender muchas veces. Su precio = costo + margen, redondeado hacia arriba.
+--  • El precio queda fijo en el pedido: si después cambia la lista, el cliente
+--    paga lo que vio.
+--  • Tenis y tecnología van en pedidos separados.
+--  • Nada de esto cambia cómo funcionan los tenis.
+-- =====================================================================
+
+create sequence if not exists public.seq_tecnologia;
+
+-- Configuración: margen general, redondeo, días de entrega y subcategorías
+alter table public.configuracion add column if not exists tec_margen numeric(6,2) not null default 25;
+alter table public.configuracion add column if not exists tec_redondeo int not null default 10;
+alter table public.configuracion add column if not exists tec_dias int not null default 3;
+alter table public.configuracion add column if not exists tec_subcategorias text[] not null default array['Audio','Computación','Almacenamiento','Accesorios'];
+alter table public.configuracion add column if not exists tec_actualizado timestamptz;
+alter table public.configuracion drop constraint if exists configuracion_tec_check;
+alter table public.configuracion add constraint configuracion_tec_check
+  check (tec_margen between 0 and 500 and tec_redondeo in (1, 5, 10) and tec_dias between 1 and 60);
+
+-- Productos: datos propios de la tecnología
+alter table public.productos add column if not exists tipo text not null default 'Tenis';
+alter table public.productos add column if not exists subcategoria text not null default '';
+alter table public.productos add column if not exists proveedor_id uuid references public.proveedores(id);
+alter table public.productos add column if not exists prov_codigo text not null default '';
+alter table public.productos add column if not exists prov_precio numeric(12,2);
+alter table public.productos add column if not exists margen numeric(6,2);           -- vacío = margen general
+alter table public.productos add column if not exists dias_entrega int;              -- vacío = días por defecto
+alter table public.productos add column if not exists en_tienda boolean not null default true;
+alter table public.productos add column if not exists agotado boolean not null default false;
+alter table public.productos alter column lote_id drop not null;
+alter table public.productos alter column origen drop not null;
+alter table public.productos alter column talla drop not null;
+-- Los tenis siguen necesitando lote, origen y talla; la tecnología necesita costo y código del proveedor
+alter table public.productos drop constraint if exists productos_tipo_check;
+alter table public.productos add constraint productos_tipo_check check (
+  (tipo = 'Tenis' and lote_id is not null and origen is not null and talla is not null)
+  or (tipo = 'Tecnología' and prov_codigo <> '' and prov_precio is not null and prov_precio > 0
+      and (margen is null or margen between 0 and 500) and (dias_entrega is null or dias_entrega between 1 and 60)));
+create unique index if not exists productos_prov_codigo_uq on public.productos(upper(prov_codigo)) where tipo = 'Tecnología';
+
+-- Pedidos y ventas: precio fijo y marca "bajo pedido"
+alter table public.reservas    add column if not exists bajo_pedido boolean not null default false;
+alter table public.reservas    add column if not exists precio numeric(12,2);
+alter table public.venta_items add column if not exists bajo_pedido boolean not null default false;
+alter table public.ventas      add column if not exists bajo_pedido boolean not null default false;
+alter table public.comprobantes add column if not exists prov_confirmado boolean not null default false;
+
+-- La regla "un par, una sola reserva / una sola venta" sigue igual para los tenis
+drop index if exists public.reservas_una_activa;
+create unique index reservas_una_activa on public.reservas(producto_id) where estado = 'Activa' and not bajo_pedido;
+drop index if exists public.venta_items_un_par;
+create unique index venta_items_un_par on public.venta_items(producto_id) where activo and not bajo_pedido;
+
+-- Nueva etapa de entrega: "En camino del proveedor" (solo para tecnología)
+alter table public.ventas drop constraint if exists ventas_pedido_check;
+alter table public.ventas add constraint ventas_pedido_check
+  check (pedido in ('Pendiente de preparación','En camino del proveedor','Preparando','Listo para entregar','Enviado','Entregado'));
+
+-- Precio de venta: costo + margen, redondeado hacia arriba a Bs 1, 5 o 10
+create or replace function public._tec_precio(p_costo numeric, p_margen numeric) returns numeric
+language sql stable security definer set search_path = public as $$
+  select ceil(p_costo * (1 + coalesce(p_margen, c.tec_margen) / 100) / c.tec_redondeo) * c.tec_redondeo
+    from public.configuracion c where c.id = 1
+$$;
+revoke execute on function public._tec_precio(numeric, numeric) from public, anon, authenticated;
+
+-- Al guardar un producto: los tenis igual que siempre; la tecnología con su propio camino
+create or replace function public._producto_antes() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  l record;
+  interno boolean := coalesce(current_setting('vortex.interno', true), '') = 'si';
+begin
+  if tg_op = 'UPDATE' then new.tipo := old.tipo; end if;
+
+  if new.tipo = 'Tecnología' then
+    if tg_op = 'INSERT' then
+      new.codigo     := public._codigo('T', nextval('public.seq_tecnologia'), 3);
+      new.creado_por := coalesce(new.creado_por, auth.uid());
+    else
+      new.codigo := old.codigo;
+    end if;
+    -- No es único: nunca queda reservado ni vendido
+    new.estado           := 'Disponible';
+    new.lote_id          := null;
+    new.origen           := null;
+    new.talla            := null;
+    new.cm               := null;
+    new.prov_codigo      := upper(trim(new.prov_codigo));
+    new.costo_compra     := coalesce(new.prov_precio, 0);
+    new.costo_transporte := 0;
+    new.precio           := coalesce(public._tec_precio(new.prov_precio, new.margen), 0);
+    new.actualizado_en   := now();
+    return new;
+  end if;
+
+  if tg_op = 'INSERT' then
+    if new.codigo is null or new.codigo = '' then
+      new.codigo := public._codigo('V', nextval('public.seq_producto'), 3);
+    end if;
+    select * into l from public.lotes where id = new.lote_id;
+    if not found then raise exception 'Elige un lote válido.'; end if;
+    new.costo_compra     := round(l.costo_compra / l.pares, 4);
+    new.costo_transporte := round((l.costo_transporte + l.otros_gastos) / l.pares, 4);
+    new.estado     := 'Disponible';
+    new.creado_por := coalesce(new.creado_por, auth.uid());
+    return new;
+  end if;
+
+  new.codigo := old.codigo;
+  if new.estado is distinct from old.estado and not interno then
+    raise exception 'El estado del par solo cambia al reservar, vender, cancelar o anular.';
+  end if;
+  if not interno then
+    if new.lote_id is distinct from old.lote_id and old.estado <> 'Vendido' then
+      select * into l from public.lotes where id = new.lote_id;
+      if not found then raise exception 'Elige un lote válido.'; end if;
+      new.costo_compra     := round(l.costo_compra / l.pares, 4);
+      new.costo_transporte := round((l.costo_transporte + l.otros_gastos) / l.pares, 4);
+    else
+      new.lote_id          := old.lote_id;
+      new.costo_compra     := old.costo_compra;
+      new.costo_transporte := old.costo_transporte;
+    end if;
+  end if;
+  new.actualizado_en := now();
+  return new;
+end $$;
+
+-- Si cambia el margen general o el redondeo, se recalculan todos los precios de tecnología
+create or replace function public._tec_recalcular() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.tec_margen is distinct from old.tec_margen or new.tec_redondeo is distinct from old.tec_redondeo then
+    update public.productos set precio = precio where tipo = 'Tecnología';   -- el precio lo calcula _producto_antes
+  end if;
+  return null;
+end $$;
+drop trigger if exists vortex_tec_recalcular on public.configuracion;
+create trigger vortex_tec_recalcular after update on public.configuracion
+for each row execute function public._tec_recalcular();
+
+-- Proveedor Digicorp (se crea una sola vez)
+insert into public.proveedores(nombre, telefono, creado_por)
+select 'Digicorp', '', null where not exists (select 1 from public.proveedores where lower(trim(nombre)) = 'digicorp');
+
+-- ---------------------------------------------------------------------
+-- Panel "Proveedor": aplicar la lista a la tienda (admin e inventario)
+--  p_config: { margen, redondeo, dias }   (lo que no venga, no cambia)
+--  p_filas : [{ id?, codigo, nombre, descripcion, subcategoria, costo, margen, dias, en_tienda, agotado }]
+--  Los productos que ya existen se buscan por id o por código del proveedor.
+--  En los que ya existen NO se cambia el nombre, y la descripción solo se llena si estaba vacía.
+-- ---------------------------------------------------------------------
+create or replace function public.tec_aplicar(p_filas jsonb, p_config jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v uuid := public._exigir(array['admin','inventario']);
+  v_prov uuid := (select id from public.proveedores where lower(trim(nombre)) = 'digicorp' order by creado_en limit 1);
+  f record;
+  v_id uuid;
+  v_nuevos int := 0;
+  v_cambios int := 0;
+  v_agotados int := 0;
+  v_ids jsonb := '{}'::jsonb;
+begin
+  if jsonb_typeof(coalesce(p_filas, '[]'::jsonb)) <> 'array' then raise exception 'La lista no es válida.'; end if;
+  if jsonb_array_length(coalesce(p_filas, '[]'::jsonb)) > 5000 then raise exception 'La lista es muy larga (máximo 5000 productos).'; end if;
+
+  update public.configuracion set
+    tec_margen      = coalesce((p_config->>'margen')::numeric, tec_margen),
+    tec_redondeo    = coalesce((p_config->>'redondeo')::int, tec_redondeo),
+    tec_dias        = coalesce((p_config->>'dias')::int, tec_dias),
+    tec_actualizado = now()
+  where id = 1;
+
+  for f in select * from jsonb_to_recordset(coalesce(p_filas, '[]'::jsonb))
+             as x(id uuid, codigo text, nombre text, descripcion text, subcategoria text, costo numeric,
+                  margen numeric, dias int, en_tienda boolean, agotado boolean) loop
+    if coalesce(trim(f.codigo), '') = '' then raise exception 'Hay un producto sin código del proveedor.'; end if;
+    v_id := null;
+    if f.id is not null then
+      select id into v_id from public.productos where id = f.id and tipo = 'Tecnología';
+    end if;
+    if v_id is null then
+      select id into v_id from public.productos where tipo = 'Tecnología' and upper(prov_codigo) = upper(trim(f.codigo));
+    end if;
+
+    if v_id is null then
+      if coalesce(f.costo, 0) <= 0 then raise exception 'Revisa el precio de %.', f.codigo; end if;
+      if coalesce(trim(f.nombre), '') = '' then raise exception 'El producto % no tiene nombre.', f.codigo; end if;
+      insert into public.productos(tipo, marca, modelo, categoria, color, estado_fisico, descripcion, subcategoria,
+                                   proveedor_id, prov_codigo, prov_precio, margen, dias_entrega, en_tienda, agotado, precio, codigo)
+      values ('Tecnología', left(trim(f.nombre), 160), '', 'Tecnología', '', 'Nuevo', left(trim(coalesce(f.descripcion, '')), 2000),
+              left(trim(coalesce(f.subcategoria, '')), 60), v_prov, trim(f.codigo), f.costo, f.margen, f.dias,
+              coalesce(f.en_tienda, true), coalesce(f.agotado, false), public._tec_precio(f.costo, f.margen), '')
+      returning id into v_id;
+      v_nuevos := v_nuevos + 1;
+    else
+      update public.productos set
+        prov_precio  = case when coalesce(f.costo, 0) > 0 then f.costo else prov_precio end,
+        precio       = precio,                                      -- lo recalcula _producto_antes
+        descripcion  = case when descripcion = '' then left(trim(coalesce(f.descripcion, '')), 2000) else descripcion end,
+        subcategoria = coalesce(nullif(left(trim(coalesce(f.subcategoria, '')), 60), ''), subcategoria),
+        margen       = f.margen,
+        dias_entrega = f.dias,
+        en_tienda    = coalesce(f.en_tienda, en_tienda),
+        agotado      = coalesce(f.agotado, agotado)
+      where id = v_id;
+      v_cambios := v_cambios + 1;
+    end if;
+    if coalesce(f.agotado, false) then v_agotados := v_agotados + 1; end if;
+    v_ids := v_ids || jsonb_build_object(upper(trim(f.codigo)), v_id);
+  end loop;
+
+  perform public._audit(v, 'Aplicó lista del proveedor', 'Tecnología',
+    format('%s nuevos, %s actualizados, %s agotados', v_nuevos, v_cambios, v_agotados));
+  return jsonb_build_object('nuevos', v_nuevos, 'actualizados', v_cambios, 'agotados', v_agotados, 'ids', v_ids);
+end $$;
+
+-- Editar la ficha de un producto de tecnología (nombre, descripción, código, costo…)
+create or replace function public.tec_guardar(p_id uuid, p jsonb)
+returns text language plpgsql security definer set search_path = public as $$
+declare
+  v uuid := public._exigir(array['admin','inventario']);
+  v_cod text;
+  v_prov_cod text := upper(trim(coalesce(p->>'codigo', '')));
+begin
+  if coalesce(trim(p->>'nombre'), '') = '' then raise exception 'Escribe el nombre del producto.'; end if;
+  if v_prov_cod = '' then raise exception 'Escribe el código del proveedor.'; end if;
+  if coalesce((p->>'costo')::numeric, 0) <= 0 then raise exception 'Escribe el precio del proveedor.'; end if;
+  if exists (select 1 from public.productos where tipo = 'Tecnología' and upper(prov_codigo) = v_prov_cod and id is distinct from p_id) then
+    raise exception 'Ya tienes otro producto con el código %.', v_prov_cod;
+  end if;
+  update public.productos set
+    marca        = left(trim(p->>'nombre'), 160),
+    descripcion  = left(trim(coalesce(p->>'descripcion', '')), 2000),
+    subcategoria = left(trim(coalesce(p->>'subcategoria', '')), 60),
+    prov_codigo  = v_prov_cod,
+    prov_precio  = (p->>'costo')::numeric,
+    precio       = precio,
+    margen       = nullif(p->>'margen', '')::numeric,
+    dias_entrega = nullif(p->>'dias', '')::int,
+    en_tienda    = coalesce((p->>'en_tienda')::boolean, en_tienda),
+    agotado      = coalesce((p->>'agotado')::boolean, agotado)
+  where id = p_id and tipo = 'Tecnología'
+  returning codigo into v_cod;
+  if v_cod is null then raise exception 'Ese producto ya no existe.'; end if;
+  perform public._audit(v, 'Editó producto de tecnología', v_cod, trim(p->>'nombre'));
+  return v_cod;
+end $$;
+
+-- Eliminar un producto de tecnología. Si ya tuvo pedidos o ventas no se borra: solo se oculta.
+create or replace function public.tec_eliminar(p_id uuid)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v uuid := public._exigir(array['admin','inventario']);
+  p record;
+  v_rutas text[];
+begin
+  select * into p from public.productos where id = p_id and tipo = 'Tecnología' for update;
+  if not found then raise exception 'Ese producto ya no existe.'; end if;
+  if exists (select 1 from public.reservas where producto_id = p_id) or exists (select 1 from public.venta_items where producto_id = p_id) then
+    update public.productos set en_tienda = false where id = p_id;
+    perform public._audit(v, 'Ocultó producto de tecnología', p.codigo, p.marca || ' — tiene pedidos, no se borra');
+    return jsonb_build_object('oculto', true, 'rutas', '[]'::jsonb);
+  end if;
+  select coalesce(array_agg(r), '{}') into v_rutas from (
+    select ruta as r from public.producto_fotos where producto_id = p_id
+    union select original from public.producto_fotos where producto_id = p_id and original is not null) t;
+  delete from public.productos where id = p_id;
+  perform public._audit(v, 'Eliminó producto de tecnología', p.codigo, p.marca);
+  return jsonb_build_object('oculto', false, 'rutas', to_jsonb(v_rutas));
+end $$;
+
+-- Antes de aprobar: "Ya confirmé con el proveedor que lo tiene"
+create or replace function public.tec_confirmar_proveedor(p_comprobante uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v uuid := public._exigir(array['admin','vendedor']);
+  v_ped text;
+begin
+  update public.comprobantes set prov_confirmado = true
+   where id = p_comprobante and estado = 'En revisión' and not prov_confirmado returning pedido_web into v_ped;
+  if v_ped is not null then perform public._audit(v, 'Confirmó stock con el proveedor', v_ped, ''); end if;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- Tienda: catálogo y configuración (nunca muestran costo, margen ni código del proveedor)
+-- ---------------------------------------------------------------------
+create or replace function public.catalogo_publico()
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  perform public._liberar_vencidas();
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', p.id, 'codigo', p.codigo, 'marca', p.marca, 'modelo', p.modelo, 'categoria', p.categoria,
+      'talla', p.talla, 'cm', p.cm, 'color', p.color, 'estado_fisico', p.estado_fisico,
+      'descripcion', p.descripcion, 'precio', p.precio, 'ingreso', p.fecha_ingreso,
+      'tipo', p.tipo, 'subcategoria', p.subcategoria,
+      'dias', case when p.tipo = 'Tecnología' then coalesce(p.dias_entrega, c.tec_dias) end,
+      'fotos', coalesce((select jsonb_agg(f.ruta order by f.orden, f.creado_en) from public.producto_fotos f where f.producto_id = p.id), '[]'::jsonb),
+      'videos', coalesce((select jsonb_agg(jsonb_build_object('ruta', v.ruta, 'portada', v.portada, 'duracion', v.duracion) order by v.creado_en)
+                            from public.producto_videos v where v.producto_id = p.id), '[]'::jsonb)
+    ) order by p.fecha_ingreso desc, p.codigo desc)
+    from public.productos p join public.configuracion c on c.id = 1
+    where p.estado = 'Disponible'
+      and (p.tipo = 'Tenis' or (p.en_tienda and not p.agotado))), '[]'::jsonb);
+end $$;
+
+create or replace function public.tienda_config()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('destinos', c.destinos, 'vigencia_horas', c.vigencia_horas,
+                            'whatsapp', c.whatsapp, 'paqueteria', c.paqueteria_cbba,
+                            'tec_subcategorias', to_jsonb(c.tec_subcategorias),
+                            'paqueterias', coalesce((select jsonb_agg(p) from jsonb_array_elements(c.paqueterias) p
+                                                      where coalesce((p->>'activa')::boolean, true)), '[]'::jsonb),
+                            'tienda', case when coalesce((c.recojo_tienda->>'activa')::boolean, false)
+                                           then jsonb_build_object('nombre', coalesce(nullif(c.recojo_tienda->>'nombre', ''), 'Recojo en tienda'),
+                                                                   'zona', coalesce(c.recojo_tienda->>'zona', ''),
+                                                                   'indicaciones', coalesce(c.recojo_tienda->>'indicaciones', ''))
+                                           else null end)
+    from public.configuracion c where id = 1
+$$;
+
+-- Comprar: si hay tenis y tecnología se crean DOS pedidos (devuelve "WEB-001,WEB-002")
+create or replace function public.cliente_pedir(p_productos uuid[], p_tipo text, p_envio jsonb, p_nota text)
+returns text language plpgsql security definer set search_path = public as $$
+declare
+  v_c uuid := public._mi_cliente();
+  v_modo text := coalesce(p_envio->>'modo', '');
+  v_destino text := left(trim(coalesce(p_envio->>'destino', '')), 80);
+  v_recibe text := left(trim(coalesce(p_envio->>'recibe', '')), 100);
+  v_ci text := left(trim(coalesce(p_envio->>'ci', '')), 30);
+  v_envio jsonb;
+  v_paq jsonb;
+  v_tienda jsonb := (select recojo_tienda from public.configuracion where id = 1);
+  v_horas int := coalesce((select vigencia_horas from public.configuracion where id = 1), 48);
+  v_grupo text;
+  v_grupos text[] := '{}';
+  v_tipo text;
+  v_res text;
+  v_texto text;
+  v_cuantos int;
+  p record;
+  n int := coalesce(array_length(p_productos, 1), 0);
+begin
+  if v_c is null then raise exception 'Inicia sesión con tu cuenta de cliente para hacer pedidos.'; end if;
+  if n = 0 then raise exception 'Elige al menos un par.'; end if;
+  if n > 5 then raise exception 'Puedes pedir hasta 5 productos a la vez.'; end if;
+  if (select count(*) from public.reservas where cliente_id = v_c and web and estado in ('Por pagar','Activa')) + n > 5 then
+    raise exception 'Ya tienes pedidos sin terminar. Paga o cancela los que tienes en "Mis pedidos".';
+  end if;
+  if v_modo = 'cochabamba' then
+    v_destino := 'Cochabamba';
+    select pq.valor into v_paq from jsonb_array_elements(coalesce((select paqueterias from public.configuracion where id = 1), '[]'::jsonb)) as pq(valor)
+     where coalesce((pq.valor->>'activa')::boolean, true)
+     order by (pq.valor->>'id' = coalesce(p_envio->>'paqueteria', '')) desc
+     limit 1;
+    if v_paq is not null and coalesce(p_envio->>'paqueteria', '') <> '' and v_paq->>'id' <> p_envio->>'paqueteria' then
+      raise exception 'Esa paquetería ya no está disponible. Elige otra.';
+    end if;
+  elsif v_modo = 'tienda' then
+    if not coalesce((v_tienda->>'activa')::boolean, false) then
+      raise exception 'El recojo en tienda no está disponible por ahora. Elige otra forma de entrega.';
+    end if;
+    v_destino := 'Cochabamba';
+  elsif v_modo = 'envio' then
+    if v_destino = '' then raise exception 'Escribe a qué departamento, ciudad o provincia se envía.'; end if;
+  else
+    raise exception 'Elige cómo quieres recibir tu pedido.';
+  end if;
+  if v_recibe = '' then raise exception 'Escribe el nombre de quien recoge.'; end if;
+  if v_modo <> 'tienda' and length(v_ci) < 4 then raise exception 'Escribe el carnet de identidad (CI) de quien recoge.'; end if;
+
+  if v_modo = 'tienda' then
+    -- La dirección exacta NO se guarda aquí: el cliente la ve en "Mis pedidos" cuando ya pagó
+    v_envio := jsonb_build_object('entrega', 'Recojo en punto', 'modo', 'tienda', 'destino', 'Cochabamba',
+      'recibe', v_recibe, 'ci', v_ci, 'transportista', coalesce(nullif(v_tienda->>'nombre', ''), 'Recojo en tienda'),
+      'direccion', '', 'pagaCliente', false, 'delivery', 0);
+    v_texto := 'recojo en tienda';
+  else
+    v_envio := jsonb_build_object('entrega', 'Encomienda', 'modo', v_modo, 'destino', v_destino,
+      'recibe', v_recibe, 'ci', v_ci, 'transportista', coalesce(v_paq->>'nombre', ''),
+      'paq_id', coalesce(v_paq->>'id', ''), 'paq_dir', coalesce(v_paq->>'direccion', ''), 'paq_mapa', coalesce(v_paq->>'mapa', ''),
+      'paq_lat', v_paq->'lat', 'paq_lng', v_paq->'lng', 'direccion', '', 'pagaCliente', true, 'delivery', 0);
+    v_texto := case when v_modo = 'cochabamba' then 'paquetería ' || coalesce(v_paq->>'nombre', 'Cochabamba') else 'encomienda a ' || v_destino end;
+  end if;
+
+  for p in select * from public.productos where id = any(p_productos) order by codigo loop
+    if p.estado <> 'Disponible' or (p.tipo = 'Tecnología' and (p.agotado or not p.en_tienda)) then
+      raise exception '% ya no está disponible. Quítalo de tu pedido e inténtalo otra vez.', trim(p.marca || ' ' || p.modelo) || ' (' || p.codigo || ')';
+    end if;
+    if exists (select 1 from public.reservas where cliente_id = v_c and producto_id = p.id and web and estado = 'Por pagar') then
+      raise exception '% ya está en uno de tus pedidos por pagar. Revisa "Mis pedidos".', trim(p.marca || ' ' || p.modelo);
+    end if;
+  end loop;
+  if (select count(*) from public.productos where id = any(p_productos)) <> n then
+    raise exception 'Uno de los productos ya no está en el catálogo. Recarga la página.';
+  end if;
+
+  foreach v_tipo in array array['Tenis', 'Tecnología'] loop
+    select count(*) into v_cuantos from public.productos where id = any(p_productos) and tipo = v_tipo;
+    continue when v_cuantos = 0;
+    v_grupo := public._codigo('WEB-', nextval('public.seq_pedido_web'), 3);
+    for p in select * from public.productos where id = any(p_productos) and tipo = v_tipo order by codigo loop
+      v_res := public._codigo('RES-', nextval('public.seq_reserva'), 3);
+      insert into public.reservas(id, producto_id, cliente_id, canal, vence, adelanto, estado, envio, obs, web, tipo_web, pedido_web, creado_por, bajo_pedido, precio)
+      values (v_res, p.id, v_c, 'App VORTEX', now() + make_interval(hours => v_horas), 0, 'Por pagar', v_envio,
+              left(trim(coalesce(p_nota, '')), 300), true, 'Compra', v_grupo, null,
+              v_tipo = 'Tecnología', case when v_tipo = 'Tecnología' then p.precio end);
+    end loop;
+    perform public._audit(null, 'Pedido de la tienda en línea', v_grupo,
+      format('Por pagar · %s %s · %s', v_cuantos, case when v_tipo = 'Tenis' then 'par(es)' else 'producto(s) de tecnología' end, v_texto));
+    v_grupos := v_grupos || v_grupo;
+  end loop;
+  return array_to_string(v_grupos, ',');
+end $$;
+
+-- Registrar venta: la tecnología no se bloquea ni se marca vendida
+create or replace function public.registrar_venta(
+  p_cliente uuid, p_canal text, p_items jsonb, p_reservas text[],
+  p_pago numeric, p_metodo text, p_entrega jsonb, p_obs text,
+  p_regalo boolean default false, p_entregado boolean default false)
+returns text language plpgsql security definer set search_path = public as $$
+declare
+  v uuid := public._exigir(array['admin','vendedor']);
+  v_id text;
+  it record;
+  p record;
+  v_total numeric;
+  v_pagado numeric;
+  v_regalo boolean := coalesce(p_regalo, false);
+  v_costo_envio numeric := coalesce(nullif(p_entrega->>'costo', '')::numeric, 0);
+  v_tec boolean := false;
+begin
+  if p_cliente is null then raise exception 'Elige un cliente.'; end if;
+  if p_items is null or jsonb_array_length(p_items) = 0 then raise exception 'Agrega al menos un par a la venta.'; end if;
+  if v_regalo and coalesce(p_pago, 0) > 0 then raise exception 'Un regalo no lleva pago.'; end if;
+
+  for it in select * from jsonb_to_recordset(p_items) as x(producto_id uuid, precio numeric) loop
+    select * into p from public.productos where id = it.producto_id for update;
+    if not found then raise exception 'Uno de los pares no existe.'; end if;
+    if p.tipo = 'Tecnología' then v_tec := true; end if;
+    if p.estado = 'Vendido' then raise exception '% ya fue vendido. Revisa la venta.', p.codigo; end if;
+    if p.estado = 'Eliminado' then raise exception '% fue eliminado del inventario.', p.codigo; end if;
+    if p.estado = 'Reservado' and not exists (
+      select 1 from public.reservas where producto_id = p.id and estado = 'Activa' and id = any(coalesce(p_reservas, '{}'::text[]))
+    ) then
+      raise exception '% está reservado para otro cliente.', p.codigo;
+    end if;
+    if not v_regalo and (it.precio is null or it.precio < 0) then raise exception 'Revisa el precio de %.', p.codigo; end if;
+  end loop;
+
+  v_id := public._codigo('VTA-', nextval('public.seq_venta'), 4);
+  insert into public.ventas(id, fecha, cliente_id, canal, estado, obs, entrega, pedido, regalo, creado_por, bajo_pedido)
+  values (v_id, public.hoy(), p_cliente, coalesce(p_canal, ''), 'Activa', coalesce(p_obs, ''), coalesce(p_entrega, '{}'::jsonb),
+          case when coalesce(p_entregado, false) then 'Entregado' else 'Pendiente de preparación' end, v_regalo, v, v_tec);
+
+  insert into public.venta_items(venta_id, producto_id, precio, costo, precio_lista, bajo_pedido)
+  select v_id, x.producto_id, case when v_regalo then 0 else x.precio end, pr.costo_compra + pr.costo_transporte, pr.precio, pr.tipo = 'Tecnología'
+    from jsonb_to_recordset(p_items) as x(producto_id uuid, precio numeric)
+    join public.productos pr on pr.id = x.producto_id;
+
+  perform set_config('vortex.interno', 'si', true);
+  update public.productos set estado = 'Vendido'
+   where tipo = 'Tenis' and id in (select (e->>'producto_id')::uuid from jsonb_array_elements(p_items) e);
+
+  update public.reservas set estado = 'Convertida', venta_id = v_id
+   where id = any(coalesce(p_reservas, '{}'::text[])) and estado = 'Activa';
+  -- El adelanto de la reserva pasa a la venta (no se cuenta dos veces). Si es regalo, queda devuelto.
+  update public.pagos set venta_id = v_id, anulado = v_regalo
+   where reserva_id = any(coalesce(p_reservas, '{}'::text[])) and not anulado and venta_id is null;
+
+  select coalesce(sum(precio), 0) into v_total from public.venta_items where venta_id = v_id;
+  select coalesce(sum(monto), 0) into v_pagado from public.pagos where venta_id = v_id and not anulado;
+  if coalesce(p_pago, 0) > 0 then
+    if v_pagado + p_pago > v_total + 0.001 then
+      raise exception 'El pago (Bs %) supera el saldo de la venta (Bs %).', p_pago, v_total - v_pagado;
+    end if;
+    insert into public.pagos(venta_id, fecha, monto, metodo, creado_por)
+    values (v_id, public.hoy(), p_pago, coalesce(p_metodo, 'Efectivo'), v);
+  end if;
+
+  -- Si el negocio paga el envío, se registra como gasto de delivery
+  if v_costo_envio > 0 and coalesce((p_entrega->>'pagaCliente')::boolean, false) = false
+     and coalesce(p_entrega->>'tipo', '') <> 'Recojo en punto' then
+    insert into public.gastos(fecha, concepto, categoria, monto, metodo, venta_id, creado_por)
+    values (public.hoy(), 'Envío de ' || v_id, 'Delivery', v_costo_envio, 'Efectivo', v_id, v);
+  end if;
+
+  perform public._audit(v, case when v_regalo then 'Registró regalo' else 'Registró venta' end, v_id,
+    format('%s %s — Bs %s — %s%s', jsonb_array_length(p_items), case when v_tec then 'producto(s)' else 'par(es)' end, v_total, coalesce(p_canal, ''),
+           case when coalesce(p_entregado, false) then ' — entregado en el momento' else '' end));
+  return v_id;
+end $$;
+
+-- Avanzar pedido: la tecnología pasa además por "En camino del proveedor"
+create or replace function public.avanzar_pedido(p_venta text)
+returns text language plpgsql security definer set search_path = public as $$
+declare
+  v uuid := public._exigir(array['admin','vendedor','inventario']);
+  etapas text[];
+  s record;
+  i int;
+begin
+  select * into s from public.ventas where id = p_venta for update;
+  if not found then raise exception 'El pedido no existe.'; end if;
+  if s.estado <> 'Activa' then raise exception 'La venta está anulada.'; end if;
+  etapas := case when s.bajo_pedido
+    then array['Pendiente de preparación','En camino del proveedor','Preparando','Listo para entregar','Enviado','Entregado']
+    else array['Pendiente de preparación','Preparando','Listo para entregar','Enviado','Entregado'] end;
+  i := array_position(etapas, s.pedido);
+  if i is null or i >= array_length(etapas, 1) then raise exception 'El pedido ya fue entregado.'; end if;
+  update public.ventas set pedido = etapas[i + 1] where id = p_venta;
+  perform public._audit(v, 'Actualizó pedido', p_venta, s.pedido || ' → ' || etapas[i + 1]);
+  return etapas[i + 1];
+end $$;
+
+-- Modificar una venta (solo administradores): acepta la etapa nueva en los pedidos de tecnología
+create or replace function public.editar_venta(p_venta text, p_regalo boolean, p_precios jsonb, p_canal text, p_pedido text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v uuid := public._exigir(array['admin']);
+  etapas text[];
+  s record;
+  it record;
+  v_regalo boolean := coalesce(p_regalo, false);
+  v_total numeric;
+  v_pagado numeric;
+  v_devuelto numeric := 0;
+  v_antes numeric;
+  v_cambios text[] := '{}';
+begin
+  select * into s from public.ventas where id = p_venta for update;
+  if not found then raise exception 'La venta no existe.'; end if;
+  if s.estado <> 'Activa' then raise exception 'La venta está anulada; no se puede modificar.'; end if;
+  select coalesce(sum(precio), 0) into v_antes from public.venta_items where venta_id = p_venta and activo;
+  etapas := case when s.bajo_pedido
+    then array['Pendiente de preparación','En camino del proveedor','Preparando','Listo para entregar','Enviado','Entregado']
+    else array['Pendiente de preparación','Preparando','Listo para entregar','Enviado','Entregado'] end;
+  if p_pedido is not null and not (p_pedido = any(etapas)) then raise exception 'Estado de entrega no válido.'; end if;
+
+  if v_regalo then
+    update public.venta_items set precio = 0 where venta_id = p_venta and activo;
+    select coalesce(sum(monto), 0) into v_devuelto from public.pagos where venta_id = p_venta and not anulado;
+    update public.pagos set anulado = true where venta_id = p_venta and not anulado;
+    if not s.regalo then v_cambios := array_append(v_cambios, 'marcada como regalo'); end if;
+    if v_devuelto > 0 then v_cambios := array_append(v_cambios, format('pagos devueltos Bs %s', v_devuelto)); end if;
+  else
+    for it in select * from jsonb_to_recordset(coalesce(p_precios, '[]'::jsonb)) as x(id uuid, precio numeric) loop
+      if it.precio is null or it.precio < 0 then raise exception 'Revisa los precios: no pueden ser negativos.'; end if;
+      update public.venta_items set precio = it.precio where id = it.id and venta_id = p_venta and activo;
+    end loop;
+    select coalesce(sum(precio), 0) into v_total from public.venta_items where venta_id = p_venta and activo;
+    select coalesce(sum(monto), 0) into v_pagado from public.pagos where venta_id = p_venta and not anulado;
+    if v_pagado > v_total + 0.001 then
+      raise exception 'El total (Bs %) quedaría por debajo de lo ya cobrado (Bs %).', v_total, v_pagado;
+    end if;
+    if s.regalo then v_cambios := array_append(v_cambios, 'ya no es regalo'); end if;
+    if v_total <> v_antes then v_cambios := array_append(v_cambios, format('total Bs %s → Bs %s', v_antes, v_total)); end if;
+  end if;
+
+  if coalesce(nullif(trim(p_canal), ''), s.canal) <> s.canal then
+    v_cambios := array_append(v_cambios, 'canal: ' || s.canal || ' → ' || trim(p_canal));
+  end if;
+  if p_pedido is not null and p_pedido <> s.pedido then
+    v_cambios := array_append(v_cambios, 'entrega: ' || s.pedido || ' → ' || p_pedido);
+  end if;
+
+  update public.ventas
+     set regalo = v_regalo,
+         canal  = coalesce(nullif(trim(p_canal), ''), canal),
+         pedido = coalesce(p_pedido, pedido)
+   where id = p_venta;
+
+  perform public._audit(v, 'Modificó venta', p_venta, coalesce(nullif(array_to_string(v_cambios, '; '), ''), 'Sin cambios'));
+  return jsonb_build_object('devuelto', v_devuelto);
+end $$;
+
+-- Aprobar el pago: usa el precio fijo del pedido; la tecnología exige haber confirmado con el proveedor
+create or replace function public.aprobar_comprobante(p_comprobante uuid, p_monto numeric, p_metodo text, p_fecha_envio date, p_guia text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v uuid := public._exigir(array['admin','vendedor']);
+  c record;
+  r record;
+  v_res text[];
+  v_items jsonb;
+  v_total numeric;
+  v_tec boolean;
+  v_adelantos numeric;
+  v_pago numeric;
+  v_entrega jsonb;
+  v_venta text;
+  v_tienda boolean;
+begin
+  select * into c from public.comprobantes where id = p_comprobante for update;
+  if not found then raise exception 'Ese comprobante ya no existe.'; end if;
+  if c.estado <> 'En revisión' then raise exception 'Ese comprobante ya fue revisado.'; end if;
+
+  select array_agg(rv.id order by rv.id),
+         jsonb_agg(jsonb_build_object('producto_id', rv.producto_id, 'precio', coalesce(rv.precio, pr.precio))),
+         coalesce(sum(coalesce(rv.precio, pr.precio)), 0), coalesce(bool_or(rv.bajo_pedido), false)
+    into v_res, v_items, v_total, v_tec
+    from public.reservas rv join public.productos pr on pr.id = rv.producto_id
+   where rv.pedido_web = c.pedido_web and rv.web and rv.estado = 'Activa';
+
+  if v_res is null then
+    select venta_id into v_venta from public.reservas
+     where pedido_web = c.pedido_web and web and estado = 'Convertida' and venta_id is not null limit 1;
+    if v_venta is null then raise exception 'Este pedido no tiene pares apartados (otra persona pagó primero). Recházalo para avisar al cliente.'; end if;
+  else
+    if v_tec and not c.prov_confirmado then
+      raise exception 'Antes de aprobar, confirma con el proveedor que tiene el producto y marca la casilla.';
+    end if;
+    select * into r from public.reservas where id = v_res[1];
+    select coalesce(sum(monto), 0) into v_adelantos from public.pagos
+     where reserva_id = any(v_res) and not anulado and venta_id is null;
+    v_pago := coalesce(p_monto, v_total - v_adelantos);
+    if v_pago < 0 then v_pago := 0; end if;
+    v_tienda := coalesce(r.envio->>'modo', '') = 'tienda';
+    v_entrega := jsonb_build_object(
+      'tipo', case when v_tienda then 'Recojo en punto' else 'Encomienda' end,
+      'destino', case when v_tienda then '' else coalesce(r.envio->>'destino', '') end,
+      'transportista', coalesce(r.envio->>'transportista', ''),
+      'recibe', coalesce(r.envio->>'recibe', ''), 'ci', coalesce(r.envio->>'ci', ''), 'modo', coalesce(r.envio->>'modo', ''), 'direccion', '',
+      'costo', 0, 'pagaCliente', not v_tienda, 'fechaEstimada', p_fecha_envio, 'guia', left(trim(coalesce(p_guia, '')), 80));
+    v_venta := public.registrar_venta(c.cliente_id, 'App VORTEX', v_items, v_res, v_pago, coalesce(nullif(p_metodo, ''), 'QR'),
+                                      v_entrega, 'Pago verificado con comprobante · ' || c.pedido_web, false, false);
+  end if;
+
+  update public.comprobantes
+     set estado = 'Aprobado', venta_id = v_venta, ruta = null, archivos = '{}', revisado_por = v, revisado_en = now()
+   where id = c.id;
+  perform public._audit(v, 'Aprobó comprobante', c.pedido_web, v_venta);
+  return jsonb_build_object('venta', v_venta, 'ruta', c.ruta, 'rutas', to_jsonb(c.archivos));
+end $$;
+
+-- Pedidos del cliente: precio fijo y QR según ese precio para la tecnología
+create or replace function public.cliente_mis_pedidos()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(x order by x->>'creado' desc), '[]'::jsonb) from (
+    select jsonb_build_object(
+      'reserva', r.id, 'pedido', r.pedido_web, 'tipo', r.tipo_web, 'estado', r.estado, 'vence', r.vence,
+      'creado', r.creado_en, 'envio', r.envio, 'obs', case when r.estado = 'Cancelada' then r.obs else '' end,
+      'bajo_pedido', r.bajo_pedido,
+      'disponible', p.estado = 'Disponible' and not (r.bajo_pedido and p.agotado),
+      'par', jsonb_build_object('codigo', p.codigo, 'marca', p.marca, 'modelo', p.modelo, 'talla', p.talla, 'cm', p.cm,
+             'color', p.color, 'precio', coalesce(vi.precio, r.precio, p.precio), 'tipo', p.tipo,
+             'subcategoria', p.subcategoria, 'dias', case when r.bajo_pedido then coalesce(p.dias_entrega, cf.tec_dias) end,
+             'foto', (select f.ruta from public.producto_fotos f where f.producto_id = p.id order by f.orden, f.creado_en limit 1)),
+      'qr', case when q.id is not null and (r.estado in ('Activa', 'Por pagar') or (v.id is not null and v.estado = 'Activa' and not v.regalo
+                  and (select coalesce(sum(pg.monto), 0) from public.pagos pg where pg.venta_id = v.id and not pg.anulado)
+                    < (select coalesce(sum(i.precio), 0) from public.venta_items i where i.venta_id = v.id and i.activo)))
+             then jsonb_build_object('ruta', q.ruta, 'monto', q.monto, 'nombre', q.nombre) else null end,
+      'qr_total', case when r.estado = 'Por pagar' then (
+          select jsonb_build_object('ruta', qt.ruta, 'monto', qt.monto, 'nombre', qt.nombre, 'total', tt.total)
+            from (select coalesce(sum(coalesce(r2.precio, pp.precio)), 0) as total, count(*) as n
+                    from public.reservas r2 join public.productos pp on pp.id = r2.producto_id
+                   where r2.pedido_web = r.pedido_web and r2.cliente_id = r.cliente_id and r2.web
+                     and r2.estado = 'Por pagar' and pp.estado = 'Disponible' and not (r2.bajo_pedido and pp.agotado)) tt
+            join lateral (select q2.* from public.qr_pagos q2
+                           where q2.monto = tt.total or q2.monto is null
+                           order by (q2.monto is null), q2.creado_en desc limit 1) qt on true
+           where tt.n > 0) end,
+      'comprobante', (select jsonb_build_object('estado', cp.estado, 'motivo', cp.motivo, 'monto', cp.monto, 'creado', cp.creado_en,
+                                                'n', coalesce(array_length(cp.archivos, 1), 0))
+                        from public.comprobantes cp where cp.pedido_web = r.pedido_web and cp.cliente_id = r.cliente_id
+                       order by cp.creado_en desc limit 1),
+      'punto', case when r.envio->>'modo' = 'tienda' and (r.estado = 'Activa' or (v.id is not null and v.estado = 'Activa')) then (
+          select jsonb_build_object('nombre', coalesce(nullif(c.recojo_tienda->>'nombre', ''), 'Recojo en tienda'),
+                                    'direccion', concat_ws(' · ', nullif(c.recojo_tienda->>'direccion', ''), nullif(c.recojo_tienda->>'zona', '')),
+                                    'mapa', coalesce(c.recojo_tienda->>'mapa', ''), 'lat', c.recojo_tienda->'lat', 'lng', c.recojo_tienda->'lng',
+                                    'indicaciones', coalesce(c.recojo_tienda->>'indicaciones', ''))
+            from public.configuracion c where c.id = 1) end,
+      'venta', case when v.id is null then null else jsonb_build_object(
+             'id', v.id, 'estado', v.estado, 'entrega', v.pedido, 'regalo', v.regalo,
+             'fecha_envio', v.entrega->>'fechaEstimada', 'guia', coalesce(v.entrega->>'guia', ''),
+             'total', (select coalesce(sum(i.precio), 0) from public.venta_items i where i.venta_id = v.id and i.activo),
+             'pagado', (select coalesce(sum(pg.monto), 0) from public.pagos pg where pg.venta_id = v.id and not pg.anulado)) end
+    ) as x
+    from public.reservas r
+    join public.productos p on p.id = r.producto_id
+    left join public.configuracion cf on cf.id = 1
+    left join lateral (select q1.* from public.qr_pagos q1
+                        where case when r.bajo_pedido then q1.monto = r.precio or q1.monto is null else q1.id = p.qr_id end
+                        order by (q1.monto is null), q1.creado_en desc limit 1) q on true
+    left join public.ventas v on v.id = r.venta_id
+    left join public.venta_items vi on vi.venta_id = v.id and vi.producto_id = p.id and vi.activo
+    where r.web and r.cliente_id = public._mi_cliente()
+  ) t
+$$;
+
+grant execute on function public.catalogo_publico() to anon, authenticated;
+grant execute on function public.tienda_config() to anon, authenticated;
+grant execute on function public.cliente_pedir(uuid[], text, jsonb, text) to authenticated;
+grant execute on function public.cliente_mis_pedidos() to authenticated;
+grant execute on function public.registrar_venta(uuid, text, jsonb, text[], numeric, text, jsonb, text, boolean, boolean) to authenticated;
+grant execute on function public.editar_venta(text, boolean, jsonb, text, text) to authenticated;
+grant execute on function public.avanzar_pedido(text) to authenticated;
+grant execute on function public.aprobar_comprobante(uuid, numeric, text, date, text) to authenticated;
+grant execute on function public.tec_aplicar(jsonb, jsonb) to authenticated;
+grant execute on function public.tec_guardar(uuid, jsonb) to authenticated;
+grant execute on function public.tec_eliminar(uuid) to authenticated;
+grant execute on function public.tec_confirmar_proveedor(uuid) to authenticated;
+
 -- Avisar a Supabase que hay funciones nuevas
 notify pgrst, 'reload schema';
 
