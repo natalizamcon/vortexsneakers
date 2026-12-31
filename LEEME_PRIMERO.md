@@ -277,3 +277,5 @@ Primero pega en Supabase el archivo `supabase/20_actualizacion_aviso_bajo_pedido
 Si alguien compra tenis y tecnología juntos, se hacen **dos pedidos**, con un pago cada uno.
 
 **Consejo:** ten un QR de **monto libre** en “QR de pago”. Sirve para la tecnología, porque sus precios cambian.
+
+**Logo y fondo en las fotos:** en la tienda, la primera foto de cada producto (tenis y tecnología) lleva el logo de VORTEX. Si la foto tiene fondo blanco, se le pone un fondo suave con los colores de la marca. Es automático y no cambia tus fotos guardadas.

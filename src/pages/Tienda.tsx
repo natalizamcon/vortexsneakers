@@ -12,6 +12,7 @@ import { PhotoViewer } from "../components/photos";
 import { fijarAvisoSalir, usePaginaAtras } from "../lib/atras";
 import { VideoThumb, VideoPlayer } from "../components/videos";
 import { Carrusel } from "../components/carrusel";
+import { FotoMarca } from "../components/marca";
 import { MapaPaqueteria, PAQUETERIA_INICIAL } from "../components/mapa";
 
 const BOLSA_KEY = "vx-bolsa";
@@ -235,7 +236,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
           <section className="bg-slate-900 text-white relative overflow-hidden">
             <div className="absolute -right-10 -bottom-16 w-72 h-72 opacity-25 pointer-events-none"><Isotipo className="w-full h-full" /></div>
             <div className="relative max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-9">
-              <h1 className="text-[13px] min-[400px]:text-sm sm:text-2xl font-semibold leading-snug">Tenis usados en excelente estado{hayTec ? " y tecnología nueva" : ""}.</h1>
+              <h1 className="vx-d text-xl sm:text-4xl font-extrabold leading-tight">Tienda virtual</h1>
               {/* Cómo comprar: 3 pasos */}
               <ol className="mt-3 sm:mt-4 grid grid-cols-3 gap-2 max-w-2xl" aria-label="Cómo comprar">
                 {[[ShoppingBag, "Elige"], [QrCode, "Paga con QR"], [Package, "Recíbelo"]].map(([I, t]: any, i) => (
@@ -320,7 +321,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
                 {lista.map((p) => (
                   <article key={p.id} className="bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col">
                     <div className="relative aspect-square vx-photo">
-                      <div className="absolute inset-0"><Carrusel fotos={p.photos} alt={nombreDe(p)} onTap={() => setDetalle(p.id)} vacio={<button className="w-full h-full" onClick={() => setDetalle(p.id)} aria-label={`Ver ${p.marca} ${p.modelo}`}><ProductPhoto p={p} /></button>} /></div>
+                      <div className="absolute inset-0"><Carrusel marca fotos={p.photos} alt={nombreDe(p)} onTap={() => setDetalle(p.id)} vacio={<button className="w-full h-full" onClick={() => setDetalle(p.id)} aria-label={`Ver ${p.marca} ${p.modelo}`}><ProductPhoto p={p} /></button>} /></div>
                       {p.videos.length > 0 && <span className="absolute top-2 right-2 pointer-events-none flex items-center gap-1 text-xs font-semibold text-white bg-slate-900/75 rounded-md px-2 py-0.5"><Play size={11} className="fill-white" /> Video</span>}
                       {hayTec && (!p.esTec || p.aviso) && <span className="absolute top-1.5 left-1.5 pointer-events-none flex"><EtiquetaTipo p={p} /></span>}
                       {enBolsa(p.id) && <span className={`absolute ${hayTec ? "bottom-2" : "top-2"} left-2 pointer-events-none flex items-center gap-1 text-xs font-semibold bg-slate-900 text-white rounded-md px-2 py-0.5`}><Check size={12} /> En tu carrito</span>}
@@ -410,7 +411,7 @@ function FotoFija({ fotos, i, setI, alt, onTap, vacio }) {
   return (
     <div className="relative aspect-square rounded-xl overflow-hidden vx-photo select-none" style={{ touchAction: "pan-y" }} onTouchStart={inicio} onTouchEnd={fin}>
       <button type="button" onClick={onTap} className="absolute inset-0 w-full h-full" aria-label={`Ampliar foto ${actual + 1} de ${n} de ${alt}`}>
-        <img key={fotos[actual].url} src={fotos[actual].url} alt={alt} draggable={false} className="w-full h-full object-contain pointer-events-none" />
+        {actual === 0 ? <FotoMarca key={fotos[0].url} url={fotos[0].url} alt={alt} fit="contain" /> : <img key={fotos[actual].url} src={fotos[actual].url} alt={alt} draggable={false} className="w-full h-full object-contain pointer-events-none" />}
       </button>
       <span className="absolute top-2 right-2 pointer-events-none flex items-center gap-1 text-xs font-semibold bg-white text-slate-800 rounded-md px-2 py-1 shadow"><ZoomIn size={13} /> Toca para ampliar</span>
       {n > 1 && (
