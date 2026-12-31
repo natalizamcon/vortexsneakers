@@ -153,13 +153,13 @@ export const ESTADO_TXT: Record<Estado, string> = { sube: "Subió", baja: "Bajó
 
 export type FilaPanel = {
   clave: string; id: string | null; codigo: string; interno: string; nombre: string; descripcion: string; subcategoria: string;
-  antes: number | null; costo: number | null; estado: Estado; agotado: boolean; fotos: string[]; nFotos: number; margen: number | null; dias: number | null; enTienda: boolean; precioActual: number | null; precioFijo: number | null;
+  antes: number | null; costo: number | null; estado: Estado; agotado: boolean; fotos: string[]; nFotos: number; margen: number | null; dias: number | null; enTienda: boolean; precioActual: number | null; precioFijo: number | null; aviso: boolean;
 };
 
 /** Compara la lista (o nada, si todavía no se subió) con los productos que ya tienes, por código del proveedor */
 export function comparar(lista: FilaProveedor[] | null, tec: any[], subcategorias: string[]): FilaPanel[] {
   const mios = new Map(tec.map((p) => [normCodigo(p.provCodigo), p]));
-  const base = (p) => ({ clave: normCodigo(p.provCodigo), id: p.id, codigo: p.provCodigo, interno: p.codigo, nombre: p.marca, descripcion: p.descripcion, subcategoria: p.subcategoria, antes: p.provPrecio, nFotos: p.fotos, margen: p.margen, dias: p.diasEntrega, enTienda: p.enTienda, precioActual: p.precio, precioFijo: p.precioFijo });
+  const base = (p) => ({ clave: normCodigo(p.provCodigo), id: p.id, codigo: p.provCodigo, interno: p.codigo, nombre: p.marca, descripcion: p.descripcion, subcategoria: p.subcategoria, antes: p.provPrecio, nFotos: p.fotos, margen: p.margen, dias: p.diasEntrega, enTienda: p.enTienda, precioActual: p.precio, precioFijo: p.precioFijo, aviso: !!p.aviso });
   if (!lista) return tec.map((p) => ({ ...base(p), costo: p.provPrecio, estado: (p.agotado ? "agotado" : "igual") as Estado, agotado: p.agotado, fotos: [] }));
   const vistos = new Set<string>();
   const filas: FilaPanel[] = lista.map((f) => {
@@ -168,7 +168,7 @@ export function comparar(lista: FilaProveedor[] | null, tec: any[], subcategoria
     const agotado = f.stock <= 0;
     if (!p) return {
       clave: f.codigo, id: null, codigo: f.codigo, interno: "", nombre: f.nombre || f.codigo, descripcion: f.descripcion, subcategoria: elegirSubcategoria(f, subcategorias),
-      antes: null, costo: f.costo, estado: agotado ? "agotado" : f.costo == null ? "sinprecio" : "nuevo", agotado, fotos: f.fotos, nFotos: 0, margen: null, dias: null, enTienda: true, precioActual: null, precioFijo: null,
+      antes: null, costo: f.costo, estado: agotado ? "agotado" : f.costo == null ? "sinprecio" : "nuevo", agotado, fotos: f.fotos, nFotos: 0, margen: null, dias: null, enTienda: true, precioActual: null, precioFijo: null, aviso: false,
     };
     const costo = f.costo ?? p.provPrecio;
     const estado: Estado = agotado ? "agotado" : f.costo == null ? "sinprecio" : costo > p.provPrecio ? "sube" : costo < p.provPrecio ? "baja" : p.agotado ? "vuelve" : "igual";
@@ -227,3 +227,33 @@ export function fichaDigicorp(d: any, codigo: string) {
   const fotos = (d.assets?.imagenes || []).slice().sort((a, b) => (a.posicion || 0) - (b.posicion || 0)).map((i) => String(i.url || "")).filter((u) => /^https:\/\//.test(u));
   return { ok: true, codigo: limpiar(d.sku), nombre, descripcion: partes.join(" · "), fotos: [...new Set<string>(fotos)] };
 }
+
+// ---------- Completar fotos ----------
+export const FOTOS_MINIMO = 4;
+export const FOTOS_MAXIMO = 8;
+/** Resumen chiquito de una imagen (promedios de 32×32 cuadros) para saber si dos fotos son la misma aunque cambien de tamaño o formato */
+export async function huella(archivo: Blob): Promise<number[] | null> {
+  try {
+    const b = await (window as any).createImageBitmap(archivo);
+    const c = document.createElement("canvas"); c.width = c.height = 256;
+    const x = c.getContext("2d", { willReadFrequently: true }) as CanvasRenderingContext2D;
+    x.fillStyle = "#fff"; x.fillRect(0, 0, 256, 256); x.imageSmoothingQuality = "high";
+    // Las imágenes grandes se achican por mitades, para que el resultado no dependa del tamaño original
+    let img: any = b, w = b.width, h = b.height;
+    while (w > 512 && h > 512) {
+      w = Math.round(w / 2); h = Math.round(h / 2);
+      const m = document.createElement("canvas"); m.width = w; m.height = h;
+      const y = m.getContext("2d") as CanvasRenderingContext2D;
+      y.fillStyle = "#fff"; y.fillRect(0, 0, w, h); y.imageSmoothingQuality = "high"; y.drawImage(img, 0, 0, w, h);
+      img = m;
+    }
+    x.drawImage(img, 0, 0, 256, 256);
+    const d = x.getImageData(0, 0, 256, 256).data, r = new Array(32 * 32 * 3).fill(0);
+    for (let i = 0; i < 65536; i++) { const k = ((i >> 11) * 32 + ((i & 255) >> 3)) * 3; r[k] += d[i * 4] / 64; r[k + 1] += d[i * 4 + 1] / 64; r[k + 2] += d[i * 4 + 2] / 64; }
+    const forma = (b.width / b.height) * 100;
+    b.close?.();
+    return [forma, ...r];
+  } catch { return null; }
+}
+export const diferencia = (a: number[], b: number[]) => a.slice(1).reduce((s, v, i) => s + Math.abs(v - b[i + 1]), 0) / (a.length - 1);
+export const mismaFoto = (a: number[] | null, b: number[] | null) => !!a && !!b && Math.abs(a[0] - b[0]) < 3 && diferencia(a, b) < 1.7;

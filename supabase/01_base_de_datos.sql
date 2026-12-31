@@ -2984,6 +2984,7 @@ alter table public.productos add column if not exists prov_codigo text not null 
 alter table public.productos add column if not exists prov_precio numeric(12,2);
 alter table public.productos add column if not exists margen numeric(6,2);           -- vacío = margen general
 alter table public.productos add column if not exists precio_fijo numeric(12,2);     -- precio puesto a mano (vacío = automático)
+alter table public.productos add column if not exists ver_bajo_pedido boolean not null default false;  -- ¿el cliente ve el aviso "Bajo pedido"?
 alter table public.productos drop constraint if exists productos_precio_fijo_ok;
 alter table public.productos add constraint productos_precio_fijo_ok check (precio_fijo is null or precio_fijo > 0);
 alter table public.productos add column if not exists dias_entrega int;              -- vacío = días por defecto
@@ -3109,7 +3110,7 @@ select 'Digicorp', '', null where not exists (select 1 from public.proveedores w
 -- ---------------------------------------------------------------------
 -- Panel "Proveedor": aplicar la lista a la tienda (admin e inventario)
 --  p_config: { margen, redondeo, dias }   (lo que no venga, no cambia)
---  p_filas : [{ id?, codigo, nombre, descripcion, subcategoria, costo, margen, precio_fijo, dias, en_tienda, agotado }]
+--  p_filas : [{ id?, codigo, nombre, descripcion, subcategoria, costo, margen, precio_fijo, dias, en_tienda, agotado, aviso }]
 --  Los productos que ya existen se buscan por id o por código del proveedor.
 --  En los que ya existen NO se cambia el nombre, y la descripción solo se llena si estaba vacía.
 -- ---------------------------------------------------------------------
@@ -3137,7 +3138,7 @@ begin
 
   for f in select * from jsonb_to_recordset(coalesce(p_filas, '[]'::jsonb))
              as x(id uuid, codigo text, nombre text, descripcion text, subcategoria text, costo numeric,
-                  margen numeric, precio_fijo numeric, dias int, en_tienda boolean, agotado boolean) loop
+                  margen numeric, precio_fijo numeric, dias int, en_tienda boolean, agotado boolean, aviso boolean) loop
     if coalesce(trim(f.codigo), '') = '' then raise exception 'Hay un producto sin código del proveedor.'; end if;
     v_id := null;
     if f.id is not null then
@@ -3151,10 +3152,10 @@ begin
       if coalesce(f.costo, 0) <= 0 then raise exception 'Revisa el precio de %.', f.codigo; end if;
       if coalesce(trim(f.nombre), '') = '' then raise exception 'El producto % no tiene nombre.', f.codigo; end if;
       insert into public.productos(tipo, marca, modelo, categoria, color, estado_fisico, descripcion, subcategoria,
-                                   proveedor_id, prov_codigo, prov_precio, margen, precio_fijo, dias_entrega, en_tienda, agotado, precio, codigo)
+                                   proveedor_id, prov_codigo, prov_precio, margen, precio_fijo, dias_entrega, en_tienda, agotado, ver_bajo_pedido, precio, codigo)
       values ('Tecnología', left(trim(f.nombre), 160), '', 'Tecnología', '', 'Nuevo', left(trim(coalesce(f.descripcion, '')), 2000),
               left(trim(coalesce(f.subcategoria, '')), 60), v_prov, trim(f.codigo), f.costo, f.margen, f.precio_fijo, f.dias,
-              coalesce(f.en_tienda, true), coalesce(f.agotado, false), public._tec_precio(f.costo, f.margen), '')
+              coalesce(f.en_tienda, true), coalesce(f.agotado, false), coalesce(f.aviso, false), public._tec_precio(f.costo, f.margen), '')
       returning id into v_id;
       v_nuevos := v_nuevos + 1;
     else
@@ -3167,7 +3168,8 @@ begin
         precio_fijo  = f.precio_fijo,
         dias_entrega = f.dias,
         en_tienda    = coalesce(f.en_tienda, en_tienda),
-        agotado      = coalesce(f.agotado, agotado)
+        agotado      = coalesce(f.agotado, agotado),
+        ver_bajo_pedido = coalesce(f.aviso, ver_bajo_pedido)
       where id = v_id;
       v_cambios := v_cambios + 1;
     end if;
@@ -3205,7 +3207,8 @@ begin
     precio_fijo  = case when p ? 'precio_fijo' then nullif(p->>'precio_fijo', '')::numeric else precio_fijo end,
     dias_entrega = nullif(p->>'dias', '')::int,
     en_tienda    = coalesce((p->>'en_tienda')::boolean, en_tienda),
-    agotado      = coalesce((p->>'agotado')::boolean, agotado)
+    agotado      = coalesce((p->>'agotado')::boolean, agotado),
+    ver_bajo_pedido = coalesce((p->>'aviso')::boolean, ver_bajo_pedido)
   where id = p_id and tipo = 'Tecnología'
   returning codigo into v_cod;
   if v_cod is null then raise exception 'Ese producto ya no existe.'; end if;
@@ -3260,7 +3263,7 @@ begin
       'id', p.id, 'codigo', p.codigo, 'marca', p.marca, 'modelo', p.modelo, 'categoria', p.categoria,
       'talla', p.talla, 'cm', p.cm, 'color', p.color, 'estado_fisico', p.estado_fisico,
       'descripcion', p.descripcion, 'precio', p.precio, 'ingreso', p.fecha_ingreso,
-      'tipo', p.tipo, 'subcategoria', p.subcategoria,
+      'tipo', p.tipo, 'subcategoria', p.subcategoria, 'aviso', p.tipo = 'Tecnología' and p.ver_bajo_pedido,
       'dias', case when p.tipo = 'Tecnología' then coalesce(p.dias_entrega, c.tec_dias) end,
       'fotos', coalesce((select jsonb_agg(f.ruta order by f.orden, f.creado_en) from public.producto_fotos f where f.producto_id = p.id), '[]'::jsonb),
       'videos', coalesce((select jsonb_agg(jsonb_build_object('ruta', v.ruta, 'portada', v.portada, 'duracion', v.duracion) order by v.creado_en)
@@ -3611,7 +3614,7 @@ returns jsonb language sql stable security definer set search_path = public as $
       'disponible', p.estado = 'Disponible' and not (r.bajo_pedido and p.agotado),
       'par', jsonb_build_object('codigo', p.codigo, 'marca', p.marca, 'modelo', p.modelo, 'talla', p.talla, 'cm', p.cm,
              'color', p.color, 'precio', coalesce(vi.precio, r.precio, p.precio), 'tipo', p.tipo,
-             'subcategoria', p.subcategoria, 'dias', case when r.bajo_pedido then coalesce(p.dias_entrega, cf.tec_dias) end,
+             'aviso', r.bajo_pedido and p.ver_bajo_pedido, 'subcategoria', p.subcategoria, 'dias', case when r.bajo_pedido then coalesce(p.dias_entrega, cf.tec_dias) end,
              'foto', (select f.ruta from public.producto_fotos f where f.producto_id = p.id order by f.orden, f.creado_en limit 1)),
       'qr', case when q.id is not null and (r.estado in ('Activa', 'Por pagar') or (v.id is not null and v.estado = 'Activa' and not v.regalo
                   and (select coalesce(sum(pg.monto), 0) from public.pagos pg where pg.venta_id = v.id and not pg.anulado)

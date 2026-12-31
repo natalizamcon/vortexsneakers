@@ -4,7 +4,7 @@ import { useState, useMemo, useRef } from "react";
 import { Upload, FileSpreadsheet, RotateCcw, Images, Search, AlertTriangle, CheckCircle2, X, Trash2, ChevronDown, Star, Download, Link2 } from "lucide-react";
 import { Btn, Field, Input, Select, Modal, Note, ProductPhoto, Spinner, useBusy, inputCls } from "../components/ui";
 import { bs0, bs, ftime, norm, exportarCSV } from "../lib/utils";
-import { precioVenta, leerArchivo, detectarColumnas, leerProductos, comparar, asignarFoto, codigosDeLinks, leerLink, elegirSubcategoria, normCodigo, aNumero, ESTADO_TXT } from "../lib/proveedor";
+import { precioVenta, leerArchivo, detectarColumnas, leerProductos, comparar, asignarFoto, codigosDeLinks, leerLink, elegirSubcategoria, normCodigo, aNumero, ESTADO_TXT, FOTOS_MINIMO } from "../lib/proveedor";
 import type { Estado } from "../lib/proveedor";
 
 const TONO: Record<Estado, string> = {
@@ -53,7 +53,7 @@ export function Proveedor({ db, actions, toast, setModal }) {
   const inicial = { margen: String(cfg.tecMargen), redondeo: cfg.tecRedondeo, dias: String(cfg.tecDias) };
   const [gen, setGen] = useState(inicial);
   const [archivo, setArchivo] = useState(null); // { nombre, filas, titulos, columnas }
-  const [edits, setEdits] = useState({}); // por código del proveedor: { costo, margen, precioFijo, enTienda, subcategoria }
+  const [edits, setEdits] = useState({}); // por código del proveedor: { costo, margen, precioFijo, enTienda, aviso, subcategoria }
   const [filtro, setFiltro] = useState("todos");
   const [q, setQ] = useState("");
   const [tope, setTope] = useState(60);
@@ -61,6 +61,7 @@ export function Proveedor({ db, actions, toast, setModal }) {
   const [resumen, setResumen] = useState(null);
   const [fotosGrupo, setFotosGrupo] = useState(false);
   const [porLink, setPorLink] = useState(false);
+  const [reemplazar, setReemplazar] = useState(true); // al subir una lista: cambiar las fotos de los que tienen menos de 4
   const [busy, run] = useBusy();
   const margenGen = enRango(gen.margen, 0, 500) ?? cfg.tecMargen;
   const subs = cfg.tecSubcategorias;
@@ -69,14 +70,14 @@ export function Proveedor({ db, actions, toast, setModal }) {
   const filas = useMemo(() => comparar(leido ? leido.lista : null, db.tec, subs).map((f) => {
     const e: any = edits[f.clave] || {};
     const margen = e.margen !== undefined ? enRango(e.margen, 0, 500) : f.margen;
-    const enTienda = e.enTienda ?? f.enTienda;
+    const enTienda = e.enTienda ?? f.enTienda, aviso = e.aviso ?? f.aviso;
     const costo = e.costo ?? f.costo;
     const auto = costo == null ? null : precioVenta(costo, margen ?? margenGen, gen.redondeo);
     const precioFijo = e.precioFijo !== undefined ? e.precioFijo : f.precioFijo;
     const precio = costo == null ? null : precioFijo ?? auto;
     // Los productos nuevos agotados o sin precio no se guardan
     const guardable = costo != null && (!!f.id || !f.agotado);
-    return { ...f, costo, costoLista: f.costo, costoPropio: e.costo ?? null, auto, precioFijo, margen, margenTxt: e.margen !== undefined ? e.margen : f.margen == null ? "" : String(f.margen), enTienda, subcategoria: e.subcategoria ?? f.subcategoria, precio, gana: precio == null ? null : precio - costo, guardable, visible: guardable && enTienda && !f.agotado };
+    return { ...f, costo, costoLista: f.costo, costoPropio: e.costo ?? null, auto, precioFijo, margen, margenTxt: e.margen !== undefined ? e.margen : f.margen == null ? "" : String(f.margen), enTienda, aviso, subcategoria: e.subcategoria ?? f.subcategoria, precio, gana: precio == null ? null : precio - costo, guardable, visible: guardable && enTienda && !f.agotado };
   }), [leido, db.tec, subs, edits, margenGen, gen.redondeo]);
 
   const cuenta = (k) => filas.filter((f) => f.estado === k).length;
@@ -85,6 +86,10 @@ export function Proveedor({ db, actions, toast, setModal }) {
   const lista = filas.filter((f) => (filtro === "todos" || f.estado === filtro) && norm(`${f.nombre} ${f.codigo} ${f.interno} ${f.subcategoria}`).includes(norm(q)));
   const hayCambios = !!leido || Object.keys(edits).length > 0 || JSON.stringify(gen) !== JSON.stringify(inicial);
   const editar = (clave, cambio) => { setResumen(null); setEdits((e) => ({ ...e, [clave]: { ...e[clave], ...cambio } })); };
+
+  const porReemplazar = leido ? filas.filter((f) => f.id && f.estado !== "falta" && f.nFotos > 0 && f.nFotos < FOTOS_MINIMO) : [];
+  const pocasFotos = db.tec.filter((p) => p.fotos < FOTOS_MINIMO);
+  const completar = () => run(async () => { setResumen(null); const r = await actions.completarFotos(pocasFotos, setEstado); setResumen({ ...r, soloFotos: true }); });
 
   const abrir = (fs) => run(async () => {
     try {
@@ -95,7 +100,8 @@ export function Proveedor({ db, actions, toast, setModal }) {
   });
   const descartar = () => { setArchivo(null); setEdits({}); setGen(inicial); setFiltro("todos"); setResumen(null); };
   const aplicar = () => run(async () => {
-    const enviar = filas.filter((f) => f.guardable);
+    const cambiarFotos = new Set(reemplazar ? porReemplazar.map((f) => f.clave) : []);
+    const enviar = filas.filter((f) => f.guardable).map((f) => ({ ...f, reemplazarFotos: cambiarFotos.has(f.clave) }));
     // Freno: si casi todo sale agotado, lo más probable es que la columna de stock esté mal elegida
     const mios = filas.filter((f) => f.id && f.estado !== "falta"), agotados = mios.filter((f) => f.agotado);
     if (leido && mios.length >= 4 && agotados.length > mios.length / 2 && !confirm(`${agotados.length} de tus ${mios.length} productos quedarían agotados y ocultos. ¿Está bien elegida la columna de stock?`)) return;
@@ -149,6 +155,19 @@ export function Proveedor({ db, actions, toast, setModal }) {
 
         {archivo && <ElegirColumnas archivo={archivo} setArchivo={setArchivo} leido={leido} />}
 
+        {porReemplazar.length > 0 && (
+          <label className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900 flex items-start gap-3 cursor-pointer">
+            <input type="checkbox" className="w-5 h-5 mt-0.5 shrink-0 accent-purple-700" checked={reemplazar} disabled={busy} onChange={(e) => setReemplazar(e.target.checked)} />
+            <span><b>Reemplazar las fotos de {porReemplazar.length === 1 ? "1 producto que tiene" : `${porReemplazar.length} productos que tienen`} menos de {FOTOS_MINIMO}.</b> Se suben completas (las de tu lista más las de Digicorp) y se quitan las viejas. Los que ya tienen {FOTOS_MINIMO} o más no se tocan.</span>
+          </label>
+        )}
+        {pocasFotos.length > 0 && !archivo && (
+          <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2">
+            <span className="flex-1 min-w-52"><b>{pocasFotos.length === 1 ? "1 producto tiene" : `${pocasFotos.length} productos tienen`} menos de {FOTOS_MINIMO} fotos.</b> Se buscan las que faltan en Digicorp, sin tocar las que ya hay.</span>
+            <Btn className="h-11" disabled={busy} onClick={completar}>{busy ? <Spinner /> : <Images size={16} />} Completar fotos</Btn>
+          </div>
+        )}
+
         {resumen && <Resumen r={resumen} onCerrar={() => setResumen(null)} onFotos={() => setFotosGrupo(true)} />}
 
         {filas.length > 0 && (
@@ -201,6 +220,7 @@ function Fila({ f, margenGen, subs, editar, abrirFicha }) {
             {!f.subcategoria && <option value="">Elige subcategoría</option>}
             {[...new Set([...subs, f.subcategoria].filter(Boolean))].map((s: string) => <option key={s} value={s}>{s}</option>)}
           </select>}
+          {f.guardable && <button type="button" aria-pressed={f.aviso} aria-label={`Aviso bajo pedido de ${f.nombre}`} onClick={() => editar(f.clave, { aviso: !f.aviso })} title="Elige si el cliente ve el aviso “Bajo pedido”" className={`text-[11px] font-semibold rounded-md border px-2 py-1 ${f.aviso ? "bg-purple-700 border-purple-700 text-white" : "bg-white border-slate-300 text-slate-600 hover:border-purple-400"}`}>Bajo pedido: {f.aviso ? "se ve" : "oculto"}</button>}
           {f.id && !f.nFotos && !f.fotos.length && <span className="text-[11px] text-amber-700">Sin foto</span>}
         </div>
       </div>
@@ -263,7 +283,7 @@ function Resumen({ r, onCerrar, onFotos }) {
   return (
     <div className="rounded-xl bg-cyan-50 border border-cyan-200 p-3 text-sm text-cyan-900 space-y-2">
       <div className="flex items-start gap-2"><CheckCircle2 size={17} className="shrink-0 mt-0.5" />
-        <span className="flex-1"><b>Listo: {r.visibles} producto{r.visibles === 1 ? "" : "s"} {r.link ? "por link" : `visible${r.visibles === 1 ? "" : "s"}`} en la tienda.</b> {r.nuevos > 0 && `${r.nuevos} nuevo${r.nuevos === 1 ? "" : "s"}. `}{r.agotados > 0 && `${r.agotados} agotado${r.agotados === 1 ? "" : "s"} (ocultos). `}{r.copiadas > 0 && `${r.copiadas} foto${r.copiadas === 1 ? "" : "s"} copiada${r.copiadas === 1 ? "" : "s"}. `}Ganancia si vendes 1 de cada uno: {bs0(r.ganancia)}.</span>
+        {r.soloFotos ? <span className="flex-1"><b>{r.copiadas ? `Listo: ${r.copiadas} foto${r.copiadas === 1 ? "" : "s"} nueva${r.copiadas === 1 ? "" : "s"}.` : "No se encontraron fotos nuevas."}</b></span> : <span className="flex-1"><b>Listo: {r.visibles} producto{r.visibles === 1 ? "" : "s"} {r.link ? "por link" : `visible${r.visibles === 1 ? "" : "s"}`} en la tienda.</b> {r.nuevos > 0 && `${r.nuevos} nuevo${r.nuevos === 1 ? "" : "s"}. `}{r.agotados > 0 && `${r.agotados} agotado${r.agotados === 1 ? "" : "s"} (ocultos). `}{r.reemplazados > 0 && `${r.reemplazados} con fotos reemplazadas. `}{r.copiadas > 0 && `${r.copiadas} foto${r.copiadas === 1 ? "" : "s"} copiada${r.copiadas === 1 ? "" : "s"}. `}Ganancia si vendes 1 de cada uno: {bs0(r.ganancia)}.</span>}
         <button onClick={onCerrar} aria-label="Cerrar aviso"><X size={16} /></button></div>
       {r.fallidas.length > 0 && (
         <div className="rounded-lg bg-white border border-amber-300 p-2.5 text-amber-900">
@@ -271,6 +291,13 @@ function Resumen({ r, onCerrar, onFotos }) {
           <ul className="mt-1.5 max-h-48 overflow-y-auto space-y-1 text-xs">{r.fallidas.map((x, i) => <li key={i}><b>{x.codigo}</b> {x.nombre}: {x.motivo}. <a href={x.url} target="_blank" rel="noreferrer" className="underline font-semibold">Abrir foto</a></li>)}</ul>
           <p className="text-xs mt-2">Ábrelas, guárdalas con el código como nombre (ej.: <b>{r.fallidas[0].codigo}.jpg</b>) y súbelas todas juntas.</p>
           <Btn size="sm" variant="outline" className="mt-2" onClick={onFotos}><Images size={14} /> Subir fotos en grupo</Btn>
+        </div>
+      )}
+      {r.pocas?.length > 0 && (
+        <div className="rounded-lg bg-white border border-amber-300 p-2.5 text-amber-900">
+          <div className="font-semibold flex items-center gap-1.5"><AlertTriangle size={15} /> {r.pocas.length === 1 ? "1 producto quedó" : `${r.pocas.length} productos quedaron`} con menos de {FOTOS_MINIMO} fotos</div>
+          <ul className="mt-1.5 max-h-48 overflow-y-auto space-y-1 text-xs">{r.pocas.map((x) => <li key={x.id}><b>{x.codigo}</b> {x.nombre}: tiene {x.n}, {x.motivo}.</li>)}</ul>
+          <p className="text-xs mt-2">Agrega las que falten con <b>Subir fotos en grupo</b>, con el código como nombre (ej.: <b>{r.pocas[0].codigo}-2.jpg</b>).</p>
         </div>
       )}
     </div>
@@ -307,8 +334,8 @@ function LinksModal({ db, actions, toast, onClose, onListo }) {
       return {
         clave: normCodigo(d.codigo), id: p?.id || null, codigo: p?.provCodigo || d.codigo, interno: p?.codigo || "", nombre: p?.marca || d.nombre, descripcion: p?.descripcion || d.descripcion,
         subcategoria: p?.subcategoria || elegirSubcategoria({ subcategoria: "", nombre: d.nombre, descripcion: d.descripcion }, cfg.tecSubcategorias),
-        fotos: d.fotos, nFotos: p?.fotos || 0, margen: p?.margen ?? null, precioFijo: p?.precioFijo ?? null, dias: p?.diasEntrega ?? null, enTienda: p?.enTienda ?? true, agotado: false,
-        costoTxt: p ? String(p.provPrecio).replace(".", ",") : "", leido: d.ok,
+        fotos: d.fotos, nFotos: p?.fotos || 0, margen: p?.margen ?? null, precioFijo: p?.precioFijo ?? null, aviso: p?.aviso ?? false, dias: p?.diasEntrega ?? null, enTienda: p?.enTienda ?? true, agotado: false,
+        costoTxt: p ? String(p.provPrecio).replace(".", ",") : "", leido: d.ok, porLink: true, fotosListas: !d.ok || (!p?.fotos && d.fotos.length > 0),
       };
     }).filter((f, i, a) => !v.some((x) => x.clave === f.clave) && a.findIndex((x) => x.clave === f.clave) === i)]);
     setTexto([...r.malos, ...nuevos.slice(50)].join("\n"));
@@ -406,7 +433,7 @@ function FotosGrupoModal({ db, actions, onClose }) {
 /** Ficha de un producto de tecnología: datos y fotos */
 export function TecModal({ db, id, actions, onClose }) {
   const p = db.tec.find((x) => x.id === id);
-  const [t, setT] = useState(() => (p ? { codigo: p.provCodigo, nombre: p.marca, descripcion: p.descripcion, subcategoria: p.subcategoria, costo: String(p.provPrecio), margen: p.margen == null ? "" : String(p.margen), precioFijo: p.precioFijo, dias: p.diasEntrega == null ? "" : String(p.diasEntrega), enTienda: p.enTienda, agotado: p.agotado } : null));
+  const [t, setT] = useState(() => (p ? { codigo: p.provCodigo, nombre: p.marca, descripcion: p.descripcion, subcategoria: p.subcategoria, costo: String(p.provPrecio), margen: p.margen == null ? "" : String(p.margen), precioFijo: p.precioFijo, dias: p.diasEntrega == null ? "" : String(p.diasEntrega), enTienda: p.enTienda, agotado: p.agotado, aviso: p.aviso } : null));
   const [busy, run] = useBusy();
   const entrada = useRef(null);
   if (!p || !t) return null;
@@ -447,6 +474,7 @@ export function TecModal({ db, id, actions, onClose }) {
       <div className="flex flex-wrap gap-x-6 gap-y-3 text-sm font-medium text-slate-700">
         <span className="flex items-center gap-2"><Encendido on={t.enTienda} label="Mostrar en la tienda" onClick={() => setT({ ...t, enTienda: !t.enTienda })} /> Mostrar en la tienda</span>
         <span className="flex items-center gap-2"><Encendido on={t.agotado} label="Agotado en el proveedor" onClick={() => setT({ ...t, agotado: !t.agotado })} /> Agotado en el proveedor</span>
+        <span className="flex items-center gap-2"><Encendido on={t.aviso} label="Mostrar el aviso Bajo pedido" onClick={() => setT({ ...t, aviso: !t.aviso })} /> Mostrar “Bajo pedido”</span>
       </div>
       {t.agotado && t.enTienda && <Note>Mientras esté agotado no se ve en la tienda. Vuelve solo cuando la lista traiga stock.</Note>}
     </Modal>

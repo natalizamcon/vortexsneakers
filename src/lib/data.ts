@@ -2,6 +2,7 @@
 // Las acciones llaman a las operaciones seguras de la base de datos.
 import { supabase, fotoUrl, mensajeError, comprimirImagen, BUCKET, BUCKET_COMPROBANTES } from "./supabase";
 import { prepararVideo, MAX_MB } from "../components/videos";
+import { leerLink, huella, mismaFoto, FOTOS_MINIMO, FOTOS_MAXIMO } from "./proveedor";
 import { ROLES, colorHex, isoLocal, addDays, TODAY, bs, fdate } from "./utils";
 
 const num = (v) => Number(v) || 0;
@@ -67,7 +68,7 @@ export async function cargarTodo(esAdmin: boolean) {
         photos: ph, fotos: ph.length, videos: videosPor[p.id] || [], fechaIngreso: p.fecha_ingreso, creado: p.creado_en, costoCompra: num(p.costo_compra), costoTransporte: num(p.costo_transporte),
         precio: num(p.precio), estado: p.estado, socio: p.creado_por,
         bajaMotivo: p.baja_motivo || "", bajaEn: p.baja_en || null, bajaPor: p.baja_por || null, qrId: p.qr_id || null,
-        esTec: p.tipo === "Tecnología", subcategoria: p.subcategoria || "", provCodigo: p.prov_codigo || "", provPrecio: num(p.prov_precio), margen: p.margen == null ? null : num(p.margen), precioFijo: p.precio_fijo == null ? null : num(p.precio_fijo),
+        esTec: p.tipo === "Tecnología", subcategoria: p.subcategoria || "", provCodigo: p.prov_codigo || "", provPrecio: num(p.prov_precio), margen: p.margen == null ? null : num(p.margen), aviso: !!p.ver_bajo_pedido, precioFijo: p.precio_fijo == null ? null : num(p.precio_fijo),
         diasEntrega: p.dias_entrega == null ? null : num(p.dias_entrega), enTienda: p.en_tienda !== false, agotado: !!p.agotado,
       };
     });
@@ -142,16 +143,77 @@ export function crearAcciones({ db, me, recargar, toast }) {
     if (ins.error) { await supabase.storage.from(BUCKET).remove([ruta]); return mensajeError(ins.error); }
     return "";
   }
-  // Copia una foto desde un enlace (por ejemplo, la web del proveedor)
-  async function copiarFoto(productId, url: string, orden): Promise<string> {
+  // Copia una foto desde un enlace (por ejemplo, la web del proveedor).
+  // Si se le pasan las huellas de las fotos que ya hay, no repite ninguna (devuelve "repetida").
+  async function copiarFoto(productId, url: string, orden, huellas = null): Promise<string> {
     const corte = new AbortController();
     const reloj = setTimeout(() => corte.abort(), 20000);
     try {
       const r = await fetch(url, { signal: corte.signal, referrerPolicy: "no-referrer", credentials: "omit" });
       if (!r.ok) return r.status === 404 ? "el enlace ya no existe" : `la página respondió con error ${r.status}`;
-      return await guardarFoto(productId, await r.blob(), orden);
+      const blob = await r.blob();
+      if (!huellas) return await guardarFoto(productId, blob, orden);
+      const h = await huella(blob);
+      if (huellas.some((x) => mismaFoto(x, h))) return "repetida";
+      const motivo = await guardarFoto(productId, blob, orden);
+      if (!motivo) huellas.push(h);
+      return motivo;
     } catch { return corte.signal.aborted ? "tardó demasiado" : "la página no deja copiarla"; }
     finally { clearTimeout(reloj); }
+  }
+
+  // Completa con las fotos de Digicorp los productos que tienen menos de 4. Las que ya hay no se tocan ni se repiten.
+  async function completarDesdeDigicorp(prods, onEstado) {
+    const r = { copiadas: 0, reemplazados: 0, fallidas: [], pocas: [] };
+    const quitar = async (fotos) => {
+      const { error } = await supabase.from("producto_fotos").delete().in("id", fotos.map((f) => f.id));
+      if (!error) await supabase.storage.from(BUCKET).remove(fotos.flatMap((f) => [f.ruta, f.original]).filter(Boolean));
+      return !error;
+    };
+    const cola = [...prods];
+    let vistos = 0;
+    await Promise.all([0, 1, 2].map(async () => {
+      while (cola.length) {
+        const p = cola.shift();
+        onEstado(`Buscando más fotos: ${++vistos} de ${prods.length} productos.`);
+        const { data, error } = await supabase.from("producto_fotos").select("*").eq("producto_id", p.id);
+        if (error) { r.pocas.push({ ...p, n: 0, motivo: "no se pudo revisar, intenta otra vez" }); continue; }
+        let n = data.length, orden = data.reduce((a, f) => Math.max(a, (f.orden || 0) + 1), 0);
+        if (n >= FOTOS_MINIMO) continue;
+        const ficha = await leerLink(p.codigo);
+        if (p.reemplazar && n) {
+          // Primero se suben las nuevas; las viejas se quitan solo si el juego nuevo es igual o más completo
+          const nuevas = [], antes = new Set(data.map((f) => f.id));
+          for (const url of [...new Set<string>([...(p.fotos || []), ...ficha.fotos])]) {
+            if (nuevas.length >= FOTOS_MAXIMO) break;
+            const motivo = await copiarFoto(p.id, url, orden, nuevas);
+            if (!motivo) orden++;
+            else if (motivo !== "repetida") r.fallidas.push({ codigo: p.codigo, nombre: p.nombre, url, motivo });
+          }
+          let motivo = ficha.ok ? "Digicorp no tiene más" : "no se encontró en Digicorp con ese código";
+          if (nuevas.length >= n) {
+            if (await quitar(data)) { r.reemplazados++; n = nuevas.length; }
+            else { n += nuevas.length; motivo = "no se pudieron quitar las fotos viejas"; }
+            r.copiadas += nuevas.length;
+          } else if (nuevas.length) {
+            const { data: ahora } = await supabase.from("producto_fotos").select("*").eq("producto_id", p.id);
+            const sobran = (ahora || []).filter((f) => !antes.has(f.id));
+            if (sobran.length) await quitar(sobran);
+          }
+          if (n < FOTOS_MINIMO) r.pocas.push({ ...p, n, motivo });
+          continue;
+        }
+        const huellas = !ficha.fotos.length ? [] : await Promise.all(data.map(async (f) => { try { return await huella(await (await fetch(fotoUrl(f.ruta))).blob()); } catch { return null; } }));
+        for (const url of ficha.fotos) {
+          if (n >= FOTOS_MAXIMO) break;
+          const motivo = await copiarFoto(p.id, url, orden, huellas);
+          if (!motivo) { n++; orden++; r.copiadas++; }
+          else if (motivo !== "repetida") r.fallidas.push({ codigo: p.codigo, nombre: p.nombre, url, motivo });
+        }
+        if (n < FOTOS_MINIMO) r.pocas.push({ ...p, n, motivo: ficha.ok ? "Digicorp no tiene más" : "no se encontró en Digicorp con ese código" });
+      }
+    }));
+    return r;
   }
 
   // Sube videos: los reduce si pesan mucho, guarda una portada y los registra en el par
@@ -346,7 +408,7 @@ export function crearAcciones({ db, me, recargar, toast }) {
     async aplicarProveedor(filas, config, onEstado = (_t: string) => {}) {
       onEstado("Guardando productos y precios…");
       const { data, error } = await supabase.rpc("tec_aplicar", {
-        p_filas: filas.map((f) => ({ id: f.id, codigo: f.codigo, nombre: f.nombre, descripcion: f.descripcion, subcategoria: f.subcategoria, costo: f.costo, margen: f.margen, precio_fijo: f.precioFijo ?? null, dias: f.dias, en_tienda: f.enTienda, agotado: f.agotado })),
+        p_filas: filas.map((f) => ({ id: f.id, codigo: f.codigo, nombre: f.nombre, descripcion: f.descripcion, subcategoria: f.subcategoria, costo: f.costo, margen: f.margen, precio_fijo: f.precioFijo ?? null, dias: f.dias, en_tienda: f.enTienda, agotado: f.agotado, aviso: f.aviso })),
         p_config: config,
       });
       if (error) { onEstado(""); return fallo(error); }
@@ -367,12 +429,23 @@ export function crearAcciones({ db, me, recargar, toast }) {
       // De a 3 productos a la vez: rápido sin saturar la conexión
       const cola = [...pendientes];
       await Promise.all([0, 1, 2].map(async () => { while (cola.length) await copiar(cola.shift()); }));
+      // Si la lista trajo pocas fotos, se completan con las de Digicorp (solo en los que recién entran o no tenían ninguna)
+      const mas = filas.filter((f) => data.ids[f.clave] && !f.fotosListas && (!f.id || f.porLink || f.reemplazarFotos || (!f.nFotos && f.fotos.length)));
+      const c = mas.length ? await completarDesdeDigicorp(mas.map((f) => ({ id: data.ids[f.clave], codigo: f.codigo, nombre: f.nombre, reemplazar: f.reemplazarFotos, fotos: f.fotos })), onEstado) : { copiadas: 0, reemplazados: 0, fallidas: [], pocas: [] };
       onEstado("");
       await recargar();
-      return { ...data, copiadas, fallidas };
+      return { ...data, copiadas: copiadas + c.copiadas, reemplazados: c.reemplazados, fallidas: [...fallidas, ...c.fallidas], pocas: c.pocas };
+    },
+    /** Botón "Completar fotos": productos de tecnología con menos de 4 fotos */
+    async completarFotos(productos, onEstado = (_t: string) => {}) {
+      const r = await completarDesdeDigicorp(productos.map((p) => ({ id: p.id, codigo: p.provCodigo, nombre: p.marca })), onEstado);
+      onEstado("");
+      if (r.copiadas) auditar("Completó fotos desde Digicorp", "Tecnología", `${r.copiadas} foto(s)`);
+      await recargar();
+      return r;
     },
     async guardarTec(id, t) {
-      return rpc("tec_guardar", { p_id: id, p: { codigo: t.codigo, nombre: t.nombre, descripcion: t.descripcion, subcategoria: t.subcategoria, costo: String(t.costo), margen: String(t.margen ?? ""), precio_fijo: String(t.precioFijo ?? ""), dias: String(t.dias ?? ""), en_tienda: t.enTienda, agotado: t.agotado } }, (c) => `${c} actualizado.`);
+      return rpc("tec_guardar", { p_id: id, p: { codigo: t.codigo, nombre: t.nombre, descripcion: t.descripcion, subcategoria: t.subcategoria, costo: String(t.costo), margen: String(t.margen ?? ""), precio_fijo: String(t.precioFijo ?? ""), dias: String(t.dias ?? ""), en_tienda: t.enTienda, agotado: t.agotado, aviso: t.aviso } }, (c) => `${c} actualizado.`);
     },
     async eliminarTec(p) {
       const { data, error } = await supabase.rpc("tec_eliminar", { p_id: p.id });
