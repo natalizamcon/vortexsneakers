@@ -1,10 +1,10 @@
 // Panel "Proveedor" (admin e inventario): subir la lista de Digicorp, comparar precios y stock,
 // poner márgenes y aplicar los cambios a la tienda. También "Subir fotos en grupo".
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import { Upload, FileSpreadsheet, RotateCcw, Images, Search, AlertTriangle, CheckCircle2, X, Trash2, ChevronDown, Star, Download, Link2 } from "lucide-react";
 import { Btn, Field, Input, Select, Modal, Note, ProductPhoto, Spinner, useBusy, inputCls } from "../components/ui";
 import { bs0, bs, ftime, norm, exportarCSV } from "../lib/utils";
-import { precioVenta, leerArchivo, detectarColumnas, leerProductos, comparar, asignarFoto, codigosDeLinks, leerLink, elegirSubcategoria, normCodigo, aNumero, ESTADO_TXT, FOTOS_MINIMO } from "../lib/proveedor";
+import { precioVenta, leerArchivo, detectarColumnas, leerProductos, comparar, asignarFoto, codigosDeLinks, leerLink, elegirSubcategoria, normCodigo, aNumero, ESTADO_TXT, FOTOS_MINIMO, buscarDigicorp, parecido } from "../lib/proveedor";
 import type { Estado } from "../lib/proveedor";
 
 const TONO: Record<Estado, string> = {
@@ -61,6 +61,7 @@ export function Proveedor({ db, actions, toast, setModal }) {
   const [resumen, setResumen] = useState(null);
   const [fotosGrupo, setFotosGrupo] = useState(false);
   const [porLink, setPorLink] = useState(false);
+  const [buscarPara, setBuscarPara] = useState(null); // producto que se busca en Digicorp
   const [reemplazar, setReemplazar] = useState(true); // al subir una lista: cambiar las fotos de los que tienen menos de 4
   const [busy, run] = useBusy();
   const margenGen = enRango(gen.margen, 0, 500) ?? cfg.tecMargen;
@@ -77,13 +78,15 @@ export function Proveedor({ db, actions, toast, setModal }) {
     const precio = costo == null ? null : precioFijo ?? auto;
     // Los productos nuevos agotados o sin precio no se guardan
     const guardable = costo != null && (!!f.id || !f.agotado);
-    return { ...f, costo, costoLista: f.costo, costoPropio: e.costo ?? null, auto, precioFijo, margen, margenTxt: e.margen !== undefined ? e.margen : f.margen == null ? "" : String(f.margen), enTienda, aviso, subcategoria: e.subcategoria ?? f.subcategoria, precio, gana: precio == null ? null : precio - costo, guardable, visible: guardable && enTienda && !f.agotado };
+    const omitir = !f.id && !enTienda; // nuevo y apagado: no se guarda
+    return { ...f, omitir, costo, costoLista: f.costo, costoPropio: e.costo ?? null, auto, precioFijo, margen, margenTxt: e.margen !== undefined ? e.margen : f.margen == null ? "" : String(f.margen), enTienda, aviso, subcategoria: e.subcategoria ?? f.subcategoria, precio, gana: precio == null ? null : precio - costo, guardable, visible: guardable && enTienda && !f.agotado };
   }), [leido, db.tec, subs, edits, margenGen, gen.redondeo]);
 
   const cuenta = (k) => filas.filter((f) => f.estado === k).length;
   const visibles = filas.filter((f) => f.visible);
   const ganancia = visibles.reduce((a, f) => a + f.gana, 0);
-  const lista = filas.filter((f) => (filtro === "todos" || f.estado === filtro) && norm(`${f.nombre} ${f.codigo} ${f.interno} ${f.subcategoria}`).includes(norm(q)));
+  const faltanFotos = (f) => !!f.id && f.nFotos < FOTOS_MINIMO;
+  const lista = filas.filter((f) => (filtro === "todos" || (filtro === "fotos" ? faltanFotos(f) : f.estado === filtro)) && norm(`${f.nombre} ${f.codigo} ${f.interno} ${f.subcategoria}`).includes(norm(q)));
   const hayCambios = !!leido || Object.keys(edits).length > 0 || JSON.stringify(gen) !== JSON.stringify(inicial);
   const editar = (clave, cambio) => { setResumen(null); setEdits((e) => ({ ...e, [clave]: { ...e[clave], ...cambio } })); };
 
@@ -101,7 +104,7 @@ export function Proveedor({ db, actions, toast, setModal }) {
   const descartar = () => { setArchivo(null); setEdits({}); setGen(inicial); setFiltro("todos"); setResumen(null); };
   const aplicar = () => run(async () => {
     const cambiarFotos = new Set(reemplazar ? porReemplazar.map((f) => f.clave) : []);
-    const enviar = filas.filter((f) => f.guardable).map((f) => ({ ...f, reemplazarFotos: cambiarFotos.has(f.clave) }));
+    const enviar = filas.filter((f) => f.guardable && !f.omitir).map((f) => ({ ...f, reemplazarFotos: cambiarFotos.has(f.clave) }));
     // Freno: si casi todo sale agotado, lo más probable es que la columna de stock esté mal elegida
     const mios = filas.filter((f) => f.id && f.estado !== "falta"), agotados = mios.filter((f) => f.agotado);
     if (leido && mios.length >= 4 && agotados.length > mios.length / 2 && !confirm(`${agotados.length} de tus ${mios.length} productos quedarían agotados y ocultos. ¿Está bien elegida la columna de stock?`)) return;
@@ -177,13 +180,14 @@ export function Proveedor({ db, actions, toast, setModal }) {
                 {FILTROS.filter(([k]) => ["todos", "sube", "baja", "nuevo", "agotado"].includes(k) || cuenta(k)).map(([k, l]) => (
                   <button key={k} onClick={() => { setFiltro(k); setTope(60); }} aria-pressed={filtro === k} className={`shrink-0 rounded-lg px-3 py-2 text-[13px] font-semibold ${filtro === k ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"}`}>{l}{k !== "todos" && cuenta(k) ? ` (${cuenta(k)})` : ""}</button>
                 ))}
+                {(filtro === "fotos" || filas.some(faltanFotos)) && <button onClick={() => { setFiltro("fotos"); setTope(60); }} aria-pressed={filtro === "fotos"} className={`shrink-0 rounded-lg px-3 py-2 text-[13px] font-semibold ${filtro === "fotos" ? "bg-slate-900 text-white" : "bg-amber-50 text-amber-800 hover:bg-amber-100"}`}>Faltan fotos ({filas.filter(faltanFotos).length})</button>}
               </div>
               <div className="relative sm:w-56"><Search size={15} className="absolute left-3 top-2.5 text-slate-400 pointer-events-none" /><input className={inputCls + " pl-9"} placeholder="Buscar producto o código" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar en la lista" /></div>
             </div>
 
             <div>
               <div className={`hidden sm:grid ${COLS} gap-3 px-2 pb-2 text-xs font-semibold text-slate-500 border-b border-slate-200`}><span>Producto</span><span>Proveedor</span><span>Margen</span><span>Tu precio</span><span>Ganas Bs</span><span>En tienda</span></div>
-              {lista.slice(0, tope).map((f) => <Fila key={f.clave} f={f} margenGen={margenGen} subs={subs} editar={editar} abrirFicha={() => setModal({ type: "tec", id: f.id })} />)}
+              {lista.slice(0, tope).map((f) => <Fila key={f.clave} f={f} p={f.id ? db.tec.find((x) => x.id === f.id) : null} repetido={!f.id && f.guardable ? parecido(f.nombre, db.tec) : null} actions={actions} buscar={setBuscarPara} ocupado={busy} margenGen={margenGen} subs={subs} editar={editar} abrirFicha={() => setModal({ type: "tec", id: f.id })} />)}
               {!lista.length && <p className="py-8 text-center text-sm text-slate-500">No hay productos con ese filtro.</p>}
               {lista.length > tope && <Btn variant="outline" className="w-full mt-3" onClick={() => setTope(tope + 100)}><ChevronDown size={15} /> Ver más ({lista.length - tope})</Btn>}
             </div>
@@ -198,6 +202,7 @@ export function Proveedor({ db, actions, toast, setModal }) {
           </div>
         )}
       </section>
+      {buscarPara && <BuscarModal p={buscarPara} actions={actions} toast={toast} onClose={() => setBuscarPara(null)} />}
       {porLink && <LinksModal db={db} actions={actions} toast={toast} onClose={() => setPorLink(false)} onListo={(r) => { setPorLink(false); setResumen(r); }} />}
       {fotosGrupo && <FotosGrupoModal db={db} actions={actions} onClose={() => setFotosGrupo(false)} />}
     </div>
@@ -206,7 +211,59 @@ export function Proveedor({ db, actions, toast, setModal }) {
 
 const COLS = "sm:grid-cols-[minmax(0,1fr)_96px_126px_126px_80px_62px]";
 
-function Fila({ f, margenGen, subs, editar, abrirFicha }) {
+/** Fotos de un producto en su misma fila: cuántas tiene, subir más sin cambiar nombres, o buscarlas en Digicorp */
+function FotosFila({ p, actions, buscar, abrirFicha, ocupado }) {
+  const [subiendo, run] = useBusy();
+  const [encima, setEncima] = useState(false);
+  const pocas = p.fotos < FOTOS_MINIMO;
+  const subir = (fs) => { const imgs = fs.filter((x) => /^image\//.test(x.type) || /\.(jpe?g|png|webp|heic)$/i.test(x.name)); if (imgs.length && !subiendo) run(async () => { await actions.addPhotos(p.id, imgs); }); };
+  return (
+    <div className={`mt-1.5 flex flex-wrap items-center gap-1.5 rounded-lg ${encima ? "ring-2 ring-purple-500 bg-purple-50" : ""}`} onDragOver={(e) => { e.preventDefault(); setEncima(true); }} onDragLeave={() => setEncima(false)} onDrop={(e) => { e.preventDefault(); setEncima(false); subir(Array.from(e.dataTransfer.files)); }}>
+      {p.photos.slice(0, 5).map((x) => <button key={x.id} type="button" onClick={abrirFicha} className="w-9 h-9 rounded-md overflow-hidden border border-slate-200 bg-white" aria-label={`Ver fotos de ${p.marca}`}><img src={x.url} alt="" loading="lazy" className="w-full h-full object-contain" /></button>)}
+      {p.fotos > 5 && <span className="text-xs text-slate-500">+{p.fotos - 5}</span>}
+      <label className={`h-9 inline-flex items-center gap-1 rounded-md border-2 border-dashed px-2.5 text-xs font-bold cursor-pointer ${pocas ? "border-amber-400 bg-amber-50 text-amber-900" : "border-slate-300 text-slate-600"} ${subiendo || ocupado ? "opacity-50 pointer-events-none" : ""}`}>
+        {subiendo ? <Spinner /> : <Images size={14} />} {subiendo ? "Subiendo…" : "+ Fotos"}
+        <input type="file" accept="image/*" multiple className="sr-only" aria-label={`Subir fotos de ${p.marca}`} disabled={subiendo || ocupado} onChange={(e) => { const fs = Array.from(e.target.files || []); e.target.value = ""; subir(fs); }} />
+      </label>
+      {pocas && <button type="button" disabled={subiendo || ocupado} onClick={() => buscar(p)} className="h-9 inline-flex items-center gap-1 rounded-md bg-purple-50 text-purple-700 px-2.5 text-xs font-bold disabled:opacity-50" aria-label={`Buscar ${p.marca} en Digicorp`}><Search size={13} /> Buscar en Digicorp</button>}
+      {pocas && <span className="text-[11px] font-semibold text-amber-800">{p.fotos ? `Tiene ${p.fotos}` : "Sin fotos"} · mínimo {FOTOS_MINIMO}</span>}
+    </div>
+  );
+}
+
+/** Buscar un producto en Digicorp por nombre: al elegirlo se corrige el código y se traen sus fotos */
+function BuscarModal({ p, actions, toast, onClose }) {
+  const [q, setQ] = useState(p.marca);
+  const [res, setRes] = useState(undefined); // undefined = sin buscar, null = falló
+  const [estado, setEstado] = useState("");
+  const [busy, run] = useBusy();
+  const buscar = (texto) => run(async () => { setEstado("Buscando…"); setRes(await buscarDigicorp(texto.trim())); setEstado(""); });
+  useEffect(() => { buscar(p.marca); }, []);
+  const elegir = (x) => run(async () => {
+    const r = await actions.usarDeDigicorp(p, x.codigo, setEstado);
+    if (!r) return;
+    const quedan = r.pocas.length ? ` Quedó con ${r.pocas[0].n}: Digicorp no tiene más.` : "";
+    toast(r.otro ? `Fotos agregadas: ${r.copiadas}. Ojo: ${r.otro.codigo} ya tiene ese código, parecen repetidos.` : `${p.codigo}: código corregido y ${r.copiadas} foto(s) agregada(s).${quedan}`);
+    onClose();
+  });
+  return (
+    <Modal wide title={`Buscar en Digicorp · ${p.codigo}`} onClose={() => { if (!busy) onClose(); }} footer={<Btn variant="ghost" disabled={busy} onClick={onClose}>Cerrar</Btn>}>
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (q.trim()) buscar(q); }}><Input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Nombre o modelo" /><Btn type="submit" disabled={busy || !q.trim()}><Search size={15} /> Buscar</Btn></form>
+      <p className="text-xs text-slate-500">Toca el que sea igual al tuyo: se corrige el código y se traen sus fotos. Si no aparece, prueba solo con la marca y el modelo (ej.: Havit M9078).</p>
+      {estado && <p className="text-sm text-slate-600 flex items-center gap-2" aria-live="polite"><Spinner /> {estado}</p>}
+      {res === null && <Note tone="rose">No se pudo buscar en Digicorp. Intenta otra vez.</Note>}
+      {res && !res.length && <Note>No se encontró nada con ese nombre.</Note>}
+      {res && res.length > 0 && <div className={`grid grid-cols-2 sm:grid-cols-4 gap-2 ${busy ? "opacity-50" : ""}`}>
+        {res.map((x) => <button key={x.codigo} type="button" disabled={busy} onClick={() => elegir(x)} className="text-left rounded-xl border border-slate-200 p-2 hover:border-purple-500 min-w-0">
+          <div className="aspect-square rounded-lg bg-white overflow-hidden mb-1.5">{x.foto && <img src={x.foto} alt="" loading="lazy" className="w-full h-full object-contain" />}</div>
+          <div className="text-xs font-semibold text-slate-900 line-clamp-2">{x.nombre}</div><div className="text-[11px] text-slate-500 break-all">{x.codigo}</div>
+        </button>)}
+      </div>}
+    </Modal>
+  );
+}
+
+function Fila({ f, p, repetido, actions, buscar, ocupado, margenGen, subs, editar, abrirFicha }) {
   const bloqueado = !f.guardable || f.agotado;
   const L = ({ children }) => <span className="sm:hidden block text-[11px] font-semibold text-slate-500">{children}</span>;
   return (
@@ -221,8 +278,9 @@ function Fila({ f, margenGen, subs, editar, abrirFicha }) {
             {[...new Set([...subs, f.subcategoria].filter(Boolean))].map((s: string) => <option key={s} value={s}>{s}</option>)}
           </select>}
           {f.guardable && <button type="button" aria-pressed={f.aviso} aria-label={`Aviso bajo pedido de ${f.nombre}`} onClick={() => editar(f.clave, { aviso: !f.aviso })} title="Elige si el cliente ve el aviso “Bajo pedido”" className={`text-[11px] font-semibold rounded-md border px-2 py-1 ${f.aviso ? "bg-purple-700 border-purple-700 text-white" : "bg-white border-slate-300 text-slate-600 hover:border-purple-400"}`}>Bajo pedido: {f.aviso ? "se ve" : "oculto"}</button>}
-          {f.id && !f.nFotos && !f.fotos.length && <span className="text-[11px] text-amber-700">Sin foto</span>}
         </div>
+        {repetido && <div className="mt-1 text-xs font-semibold text-rose-700 flex items-start gap-1"><AlertTriangle size={13} className="shrink-0 mt-0.5" /> Se parece a {repetido.codigo} ({repetido.marca}), que tiene otro código. Si es el mismo, apaga este o corrige el código en tu lista.</div>}
+        {p && <FotosFila p={p} actions={actions} buscar={buscar} abrirFicha={abrirFicha} ocupado={ocupado} />}
       </div>
       <div className="vx-num"><L>Proveedor</L><Monto auto={f.costoLista} propio={f.costoPropio} disabled={f.agotado && !f.id} label={`Precio del proveedor de ${f.nombre}`} className="w-[88px]" onCambio={(v) => editar(f.clave, { costo: v })} />{f.antes != null && f.costo != null && f.antes !== f.costo && <span className="block text-[11px] text-slate-500 line-through mt-0.5">{bs(f.antes)}</span>}</div>
       <div><L>Margen</L>
@@ -297,7 +355,7 @@ function Resumen({ r, onCerrar, onFotos }) {
         <div className="rounded-lg bg-white border border-amber-300 p-2.5 text-amber-900">
           <div className="font-semibold flex items-center gap-1.5"><AlertTriangle size={15} /> {r.pocas.length === 1 ? "1 producto quedó" : `${r.pocas.length} productos quedaron`} con menos de {FOTOS_MINIMO} fotos</div>
           <ul className="mt-1.5 max-h-48 overflow-y-auto space-y-1 text-xs">{r.pocas.map((x) => <li key={x.id}><b>{x.codigo}</b> {x.nombre}: tiene {x.n}, {x.motivo}.</li>)}</ul>
-          <p className="text-xs mt-2">Agrega las que falten con <b>Subir fotos en grupo</b>, con el código como nombre (ej.: <b>{r.pocas[0].codigo}-2.jpg</b>).</p>
+          <p className="text-xs mt-2">Abajo, en cada producto, toca <b>+ Fotos</b> para subirlas tú o <b>Buscar en Digicorp</b> si el código no es el correcto.</p>
         </div>
       )}
     </div>

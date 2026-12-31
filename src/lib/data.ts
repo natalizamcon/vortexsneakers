@@ -179,7 +179,7 @@ export function crearAcciones({ db, me, recargar, toast }) {
         const { data, error } = await supabase.from("producto_fotos").select("*").eq("producto_id", p.id);
         if (error) { r.pocas.push({ ...p, n: 0, motivo: "no se pudo revisar, intenta otra vez" }); continue; }
         let n = data.length, orden = data.reduce((a, f) => Math.max(a, (f.orden || 0) + 1), 0);
-        if (n >= FOTOS_MINIMO) continue;
+        if (n >= (p.todas ? FOTOS_MAXIMO : FOTOS_MINIMO)) continue;
         const ficha = await leerLink(p.codigo);
         if (p.reemplazar && n) {
           // Primero se suben las nuevas; las viejas se quitan solo si el juego nuevo es igual o más completo
@@ -443,6 +443,18 @@ export function crearAcciones({ db, me, recargar, toast }) {
       if (r.copiadas) auditar("Completó fotos desde Digicorp", "Tecnología", `${r.copiadas} foto(s)`);
       await recargar();
       return r;
+    },
+    /** Eligieron el producto en el buscador de Digicorp: corrige el código (si nadie más lo tiene) y trae sus fotos */
+    async usarDeDigicorp(p, codigo, onEstado = (_t: string) => {}) {
+      const otro = db.tec.find((x) => x.id !== p.id && x.provCodigo.toUpperCase() === codigo.toUpperCase());
+      if (!otro && p.provCodigo.toUpperCase() !== codigo.toUpperCase()) {
+        const { error } = await supabase.rpc("tec_guardar", { p_id: p.id, p: { codigo, nombre: p.marca, descripcion: p.descripcion, subcategoria: p.subcategoria, costo: String(p.provPrecio), margen: String(p.margen ?? ""), precio_fijo: String(p.precioFijo ?? ""), dias: String(p.diasEntrega ?? "") } });
+        if (error) return fallo(error);
+      }
+      const r = await completarDesdeDigicorp([{ id: p.id, codigo, nombre: p.marca, todas: true }], onEstado);
+      onEstado("");
+      await recargar();
+      return { ...r, otro };
     },
     async guardarTec(id, t) {
       return rpc("tec_guardar", { p_id: id, p: { codigo: t.codigo, nombre: t.nombre, descripcion: t.descripcion, subcategoria: t.subcategoria, costo: String(t.costo), margen: String(t.margen ?? ""), precio_fijo: String(t.precioFijo ?? ""), dias: String(t.dias ?? ""), en_tienda: t.enTienda, agotado: t.agotado, aviso: t.aviso } }, (c) => `${c} actualizado.`);

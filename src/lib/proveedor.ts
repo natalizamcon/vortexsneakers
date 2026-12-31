@@ -229,7 +229,7 @@ export function fichaDigicorp(d: any, codigo: string) {
 }
 
 // ---------- Completar fotos ----------
-export const FOTOS_MINIMO = 4;
+export const FOTOS_MINIMO = 3;
 export const FOTOS_MAXIMO = 8;
 /** Resumen chiquito de una imagen (promedios de 32×32 cuadros) para saber si dos fotos son la misma aunque cambien de tamaño o formato */
 export async function huella(archivo: Blob): Promise<number[] | null> {
@@ -257,3 +257,31 @@ export async function huella(archivo: Blob): Promise<number[] | null> {
 }
 export const diferencia = (a: number[], b: number[]) => a.slice(1).reduce((s, v, i) => s + Math.abs(v - b[i + 1]), 0) / (a.length - 1);
 export const mismaFoto = (a: number[] | null, b: number[] | null) => !!a && !!b && Math.abs(a[0] - b[0]) < 3 && diferencia(a, b) < 1.7;
+
+/** Busca productos en Digicorp por nombre o modelo (buscador público de su página) */
+export async function buscarDigicorp(q: string): Promise<{ codigo: string; nombre: string; marca: string; foto: string }[] | null> {
+  try {
+    const control = new AbortController(), reloj = setTimeout(() => control.abort(), 15000);
+    const r = await fetch("/digicorp-buscar", { method: "POST", headers: { "Content-Type": "application/json", "X-Pais": "BO" }, body: JSON.stringify({ q, limit: 24, offset: 0 }), signal: control.signal }).finally(() => clearTimeout(reloj));
+    if (!r.ok) return null;
+    const d = await r.json(), t = (x) => String(x || "").replace(/\s+/g, " ").trim();
+    return (d.items || []).map((x) => ({ codigo: t(x.Codigo_Producto), nombre: t(x.Nombre_Producto_Corto), marca: t(x.Descripcion_Marca_Corto), foto: /^https:/.test(x.Img_Principal_Prod || "") ? x.Img_Principal_Prod : "" })).filter((x) => x.codigo);
+  } catch { return null; }
+}
+
+/** ¿El nombre se parece mucho al de un producto que ya existe? (misma cosa cargada con otro código) */
+const palabras = (t: string) => new Set(norm(t).split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !["con", "para", "tipo", "del", "los", "las", "negro", "negra", "blanco", "usb"].includes(w)));
+export function parecido(nombre: string, tec: any[]): any | null {
+  const a = palabras(nombre);
+  let mejor = null, max = 0;
+  for (const p of tec) {
+    const b = palabras(p.marca), chico = Math.min(a.size, b.size);
+    if (chico < 2) continue;
+    const comunes = [...a].filter((w) => b.has(w)).length, v = comunes / chico;
+    // Los números y modelos (m9078, c200…) tienen que coincidir si los dos los tienen
+    const mod = (s: Set<string>) => [...s].filter((w) => /[a-z]\d|\d[a-z]/.test(w)), ma = mod(a), mb = mod(b);
+    if (ma.length && mb.length && !ma.some((w) => b.has(w))) continue;
+    if (comunes >= 2 && v >= 0.75 && v > max) { max = v; mejor = p; }
+  }
+  return mejor;
+}

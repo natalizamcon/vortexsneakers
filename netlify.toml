@@ -13,6 +13,13 @@
   status = 200
   force = true
 
+# Panel Proveedor → "Buscar en Digicorp": el mismo buscador público de su página
+[[redirects]]
+  from = "/digicorp-buscar"
+  to = "https://nweb.apidigicorp.com/api_neweb/api/buscador/products/publico"
+  status = 200
+  force = true
+
 # Para que al recargar cualquier página (por ejemplo /ventas) no salga error 404
 [[redirects]]
   from = "/*"

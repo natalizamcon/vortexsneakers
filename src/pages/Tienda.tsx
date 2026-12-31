@@ -236,7 +236,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
           <section className="bg-slate-900 text-white relative overflow-hidden">
             <div className="absolute -right-10 -bottom-16 w-72 h-72 opacity-25 pointer-events-none"><Isotipo className="w-full h-full" /></div>
             <div className="relative max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-9">
-              <h1 className="vx-d text-xl sm:text-4xl font-extrabold leading-tight">Tienda virtual</h1>
+              <h1 className="vx-d text-xl sm:text-4xl font-extrabold leading-tight">Lo que buscas, al mejor precio.</h1>
               {/* Cómo comprar: 3 pasos */}
               <ol className="mt-3 sm:mt-4 grid grid-cols-3 gap-2 max-w-2xl" aria-label="Cómo comprar">
                 {[[ShoppingBag, "Elige"], [QrCode, "Paga con QR"], [Package, "Recíbelo"]].map(([I, t]: any, i) => (
@@ -430,8 +430,8 @@ function DetallePar({ p, entregas, enBolsa, onAlternar, onComprar, onFotos, onCl
   const [video, setVideo] = useState(null);
   return (
     <Modal wide title={nombreDe(p)} onClose={onClose} footer={<><Btn variant="outline" onClick={onAlternar}>{enBolsa ? <><Trash2 size={15} /> Quitar del carrito</> : <><Plus size={15} /> Añadir al carrito</>}</Btn><Btn onClick={onComprar}><ShoppingBag size={15} /> {p.aviso ? "Pedir ahora" : "Lo compro"}</Btn></>}>
-      <div className="grid sm:grid-cols-2 gap-4">
-        <div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="min-w-0">
           <FotoFija fotos={p.photos} i={i} setI={setI} alt={`${p.marca} ${p.modelo}`} onTap={() => onFotos(i)} vacio={<ProductPhoto p={p} />} />
           {(p.photos.length > 1 || p.videos.length > 0) && (
             <div className="flex gap-2 mt-2 overflow-x-auto vx-noscroll">
@@ -446,7 +446,7 @@ function DetallePar({ p, entregas, enBolsa, onAlternar, onComprar, onFotos, onCl
           {p.videos.length > 0 && <button onClick={() => setVideo(p.videos[0])} className="mt-2 w-full flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"><Play size={15} className="fill-slate-800" /> Ver video{p.videos.length > 1 ? `s (${p.videos.length})` : ""}</button>}
           {video && <VideoPlayer url={video.url} title={`${p.marca} ${p.modelo}`} onClose={() => setVideo(null)} />}
         </div>
-        <div className="space-y-4">
+        <div className="space-y-4 min-w-0">
           <div>
             <div className="vx-d vx-num text-3xl font-extrabold text-slate-900">{bs0(p.precio)}</div>
             {!p.esTec && <div className="text-xs text-slate-500 mt-1">Código {p.codigo} · par único</div>}

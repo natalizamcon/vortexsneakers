@@ -40,10 +40,10 @@ export function Carrusel({ fotos, alt = "", fit = "cover", indice = null, onIndi
       {n > 1 && (
         <>
           <div className="absolute bottom-2 left-0 right-0 flex justify-center gap-1 pointer-events-none" aria-hidden="true">
-            {fotos.slice(0, 8).map((_, i) => <span key={i} className={`h-1.5 rounded-full transition-all ${i === actual ? "w-4 bg-white" : "w-1.5 bg-white/60"} shadow`} />)}
+            {fotos.slice(0, 8).map((_, i) => <span key={i} className={`h-1.5 rounded-full transition-all ${i === actual ? "w-4 bg-purple-700" : "w-1.5 bg-white"} shadow ring-1 ring-slate-900/15`} />)}
           </div>
-          {actual > 0 && <button type="button" onClick={(e) => ir(-1, e)} className="hidden sm:grid absolute left-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 shadow place-items-center opacity-0 group-hover:opacity-100 transition" aria-label="Foto anterior"><ChevronLeft size={18} /></button>}
-          {actual < n - 1 && <button type="button" onClick={(e) => ir(1, e)} className="hidden sm:grid absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 shadow place-items-center opacity-0 group-hover:opacity-100 transition" aria-label="Foto siguiente"><ChevronRight size={18} /></button>}
+          {actual > 0 && <button type="button" onClick={(e) => ir(-1, e)} className="grid absolute left-1 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 shadow place-items-center" aria-label="Foto anterior"><ChevronLeft size={18} /></button>}
+          {actual < n - 1 && <button type="button" onClick={(e) => ir(1, e)} className="grid absolute right-1 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 shadow place-items-center" aria-label="Foto siguiente"><ChevronRight size={18} /></button>}
         </>
       )}
     </div>
