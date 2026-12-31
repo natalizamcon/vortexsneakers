@@ -9,6 +9,7 @@ import { supabase, fotoUrl, mensajeError, comprimirImagen, BUCKET_COMPROBANTES }
 import { bs0, fcm, colorHex, norm, ftime, fdate, DEPARTAMENTOS, EN_CAMINO, MOTIVO_SIN_STOCK } from "../lib/utils";
 import { Logo, Isotipo, Btn, Field, Input, Select, inputCls, Modal, PasswordInput, ProductPhoto, Spinner, Pill, useBusy } from "../components/ui";
 import { PhotoViewer } from "../components/photos";
+import { leerVitrina, ordenarCategorias, ordenarEnCategoria, ordenarTodo } from "../lib/orden";
 import { fijarAvisoSalir, usePaginaAtras, registrarPasos, alturaActual } from "../lib/atras";
 import { VideoThumb, VideoPlayer } from "../components/videos";
 import { Carrusel } from "../components/carrusel";
@@ -52,7 +53,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
   const [cfgLista, setCfgLista] = useState(false);
   const cat = cfgLista ? catalogo : null; // se espera la configuración para que los productos no cambien de lugar
   const [error, setError] = useState("");
-  const [cfg, setCfg] = useState({ destinos: DEPARTAMENTOS, vigencia_horas: 48, whatsapp: "62035357", paqueteria: "", paqueterias: [PAQUETERIA_INICIAL], tienda: null, subcategorias: [], orden: [] });
+  const [cfg, setCfg] = useState({ destinos: DEPARTAMENTOS, vigencia_horas: 48, whatsapp: "62035357", paqueteria: "", paqueterias: [PAQUETERIA_INICIAL], tienda: null, subcategorias: [], orden: [], vitrina: leerVitrina(null) });
   const [vista, setVista] = useState("catalogo");
   const [seccion, setSeccion] = useState("Todo"); // Todo | Tenis | Tecnología
   const [sub, setSub] = useState("Todas");
@@ -117,7 +118,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
 
   useEffect(() => {
     cargar();
-    supabase.rpc("tienda_config").then(({ data }) => { if (data) setCfg({ destinos: data.destinos?.length ? data.destinos : DEPARTAMENTOS, vigencia_horas: data.vigencia_horas || 48, whatsapp: data.whatsapp || "62035357", paqueteria: data.paqueteria || "", paqueterias: Array.isArray(data.paqueterias) ? data.paqueterias : [PAQUETERIA_INICIAL], tienda: data.tienda || null, subcategorias: data.tec_subcategorias || [], orden: Array.isArray(data.orden) ? data.orden : [] }); }).then(() => setCfgLista(true), () => setCfgLista(true));
+    supabase.rpc("tienda_config").then(({ data }) => { if (data) setCfg({ destinos: data.destinos?.length ? data.destinos : DEPARTAMENTOS, vigencia_horas: data.vigencia_horas || 48, whatsapp: data.whatsapp || "62035357", paqueteria: data.paqueteria || "", paqueterias: Array.isArray(data.paqueterias) ? data.paqueterias : [PAQUETERIA_INICIAL], tienda: data.tienda || null, subcategorias: data.tec_subcategorias || [], orden: Array.isArray(data.orden) ? data.orden : [], vitrina: leerVitrina(data.vitrina) }); }).then(() => setCfgLista(true), () => setCfgLista(true));
     const t = setInterval(cargar, 60000);
     const vis = () => { if (document.visibilityState === "visible") cargar(); };
     document.addEventListener("visibilitychange", vis);
@@ -135,7 +136,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
   // Las pestañas aparecen solo cuando hay tecnología: sin ella, la tienda se ve igual que siempre
   const hayTec = tec.length > 0;
   const verSeccion = hayTec ? seccion : "Tenis";
-  const subcategorias = useMemo(() => { const usadas = new Set(tec.map((p) => p.subcategoria).filter(Boolean)); return ["Todas", ...cfg.subcategorias.filter((s) => usadas.has(s)), ...[...usadas].filter((s) => !cfg.subcategorias.includes(s))]; }, [tec, cfg.subcategorias]);
+  const subcategorias = useMemo(() => { const usadas = new Set(tec.map((p) => p.subcategoria).filter(Boolean)); return ["Todas", ...ordenarCategorias(cfg.vitrina, cfg.subcategorias, tec).filter((s) => usadas.has(s))]; }, [tec, cfg.subcategorias, cfg.vitrina]);
   const verSub = subcategorias.includes(sub) ? sub : "Todas";
   const irASeccion = (s) => { setSeccion(s); setSub("Todas"); setTalla(""); setMedida(""); setCategoria("Todas"); };
   const tallas = useMemo(() => [...new Set<number>(tenis.map((p) => p.talla))].sort((a, b) => a - b), [tenis]);
@@ -164,15 +165,11 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
       const cmOk = !pideCm || cm != null;
       return textos.every((w) => t.includes(w)) && numOk && cmOk && (!talla || String(p.talla) === talla) && (!medida || Number(p.cm) === Number(medida)) && (categoria === "Todas" || p.categoria === categoria);
     });
-    if (orden === "tienda" && cfg.orden.length) {
-      const lugar = new Map<string, number>(cfg.orden.map((id, i) => [id, i]));
-      const de = (p) => lugar.get(p.id) ?? Infinity;
-      l = [...l].sort((a, b) => (de(a) === de(b) ? 0 : de(a) - de(b)));
-    }
+    if (orden === "tienda") l = verSeccion === "Tenis" || (verSeccion === "Tecnología" && verSub !== "Todas") ? ordenarEnCategoria(l, cfg.orden, cfg.vitrina) : ordenarTodo(l, cfg.orden, cfg.vitrina, cfg.subcategorias);
     if (orden === "menor") l = [...l].sort((a, b) => a.precio - b.precio);
     if (orden === "mayor") l = [...l].sort((a, b) => b.precio - a.precio);
     return l;
-  }, [cat, q, talla, medida, categoria, orden, verSeccion, verSub, cfg.orden]);
+  }, [cat, q, talla, medida, categoria, orden, verSeccion, verSub, cfg.orden, cfg.vitrina, cfg.subcategorias]);
   const filtrando = !!(q || talla || medida || categoria !== "Todas" || (verSeccion === "Tecnología" && verSub !== "Todas"));
   const limpiar = () => { setQ(""); setTalla(""); setMedida(""); setCategoria("Todas"); setSub("Todas"); };
   const enSeccion = verSeccion === "Todo" ? (cat || []).length : verSeccion === "Tenis" ? tenis.length : tec.length;
@@ -316,7 +313,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
                   <Select value={categoria} onChange={(e) => setCategoria(e.target.value)} options={categorias.map((c) => ({ value: c, label: c === "Todas" ? "Todos" : c }))} aria-label="Categoría" />
                 </label>}
                 <label className="block min-w-0"><span className="text-xs font-semibold text-slate-600">Ordenar</span>
-                  <Select value={orden} onChange={(e) => setOrden(e.target.value)} options={[...(cfg.orden.length ? [{ value: "tienda", label: "Recomendados" }, { value: "recientes", label: "Más nuevos" }] : [{ value: "tienda", label: "Más nuevos" }]), { value: "menor", label: "Menor precio" }, { value: "mayor", label: "Mayor precio" }]} aria-label="Ordenar" />
+                  <Select value={orden} onChange={(e) => setOrden(e.target.value)} options={[...(cfg.orden.length || cfg.vitrina.porCategoria || cfg.vitrina.productos.length ? [{ value: "tienda", label: "Recomendados" }, { value: "recientes", label: "Más nuevos" }] : [{ value: "tienda", label: "Más nuevos" }]), { value: "menor", label: "Menor precio" }, { value: "mayor", label: "Mayor precio" }]} aria-label="Ordenar" />
                 </label>
               </div>
               {cat && (

@@ -235,7 +235,7 @@ Primero pega en Supabase el archivo `supabase/17_actualizacion_registro_facil.sq
 
 ## Tecnología bajo pedido (versión 30/12)
 
-Primero pega en Supabase el archivo `supabase/21_actualizacion_orden_tienda.sql` (SQL Editor → New query → pegar todo → Run). Debe decir ✅. Incluye todo lo anterior.
+Primero pega en Supabase el archivo `supabase/22_actualizacion_orden_categorias.sql` (SQL Editor → New query → pegar todo → Run). Debe decir ✅. Incluye todo lo anterior.
 
 **Agregar productos por link (menú → Proveedor → Agregar por link):**
 1. Copia el link del producto en digicorp.com.bo y pégalo. Pueden ser varios, uno por línea.
@@ -266,7 +266,8 @@ Primero pega en Supabase el archivo `supabase/21_actualizacion_orden_tienda.sql`
 - **Categorías:** en Proveedor toca **Categorías** para agregar o quitar las que quieras (solo administradores). También puedes crear una al elegir la de un producto: **+ Nueva categoría…**
 - **Botón atrás:** retrocede un paso a la vez y vuelve al mismo lugar donde estabas (sección, filtros y altura). Para salir de la app hay que presionarlo dos veces en el inicio.
 - **Videos de tecnología:** en Proveedor toca **+ Video** en el producto, o ábrelo para grabar uno, verlo o eliminarlo. Los que pesan mucho se reducen solos.
-- **Orden de la tienda:** en el menú, **Orden de la tienda** (solo administradores), elige qué productos van primero y en qué lugar. Los demás salen después, los más nuevos primero.
+- **Orden de la tienda:** en el menú, **Orden de la tienda** (solo administradores), elige qué productos van primero y en qué lugar. En **Por categorías** acomodas las categorías y los productos dentro de cada una.
+- **Eliminar categorías:** en **Categorías**, toca el tacho. Los productos no se borran: eliges a qué categoría pasan.
 - **Listas sin repetidos:** al subir una lista, lo que ya tienes se reconoce por el código o por el nombre, y solo se actualiza su precio y stock. Lo que se parece pero no es seguro entra apagado, para que decidas.
 - **Quitar repetidos:** si hay productos repetidos, sale un aviso rojo en Proveedor. Revisa la lista, elige con qué precio se quedan y quítalos todos juntos.
 - **Características completas:** los productos nuevos traen solos la información detallada de Digicorp. Para los que ya tienes, toca **Actualizar información** en Proveedor. Tu descripción se queda arriba y el cliente abre el resto con **Ver características**.

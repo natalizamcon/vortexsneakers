@@ -102,6 +102,7 @@ export async function cargarTodo(esAdmin: boolean) {
       tecMargen: c.tec_margen == null ? 25 : num(c.tec_margen), tecRedondeo: num(c.tec_redondeo) || 10, tecDias: num(c.tec_dias) || 3,
       tecSubcategorias: Array.isArray(c.tec_subcategorias) ? c.tec_subcategorias : [], tecActualizado: c.tec_actualizado || null,
       tiendaOrden: Array.isArray(c.tienda_orden) ? c.tienda_orden : null, // null = falta pegar la actualización 21
+      vitrina: c.tienda_vitrina || null, // null = falta pegar la actualización 22
     },
   };
 }
@@ -555,6 +556,20 @@ export function crearAcciones({ db, me, recargar, toast }) {
       await recargar();
       return r;
     },
+    /** Elimina una categoría de tecnología. Sus productos pasan a "destino" ("" = quedan sin categoría) */
+    async eliminarCategoria(nombre, destino = "") {
+      const usan = db.tec.filter((p) => p.subcategoria === nombre).length;
+      if (usan) {
+        const { error } = await supabase.from("productos").update({ subcategoria: destino }).eq("tipo", "Tecnología").eq("subcategoria", nombre);
+        if (error) return fallo(error);
+      }
+      const { error } = await supabase.from("configuracion").update({ tec_subcategorias: db.config.tecSubcategorias.filter((x) => x !== nombre) }).eq("id", 1);
+      if (error) { await recargar(); return fallo(error); }
+      auditar("Eliminó categoría", nombre, usan ? `${usan} producto(s) a ${destino || "sin categoría"}` : "");
+      toast(`Categoría “${nombre}” eliminada.`);
+      await recargar();
+      return true;
+    },
     /** Subir fotos en grupo: items = [{ p, file }] ya ordenados por producto y número de foto */
     async subirFotosGrupo(items, onEstado = (_t: string) => {}) {
       const orden = {}, fallidas = [];
@@ -737,6 +752,7 @@ export function crearAcciones({ db, me, recargar, toast }) {
       if (cfg.paqueterias !== undefined) fila.paqueterias = cfg.paqueterias;
       if (cfg.recojoTienda !== undefined) fila.recojo_tienda = cfg.recojoTienda;
       if (cfg.tiendaOrden !== undefined) fila.tienda_orden = cfg.tiendaOrden;
+      if (cfg.vitrina !== undefined) fila.tienda_vitrina = cfg.vitrina;
       if (cfg.tecMargen !== undefined) fila.tec_margen = cfg.tecMargen;
       if (cfg.tecRedondeo !== undefined) fila.tec_redondeo = cfg.tecRedondeo;
       if (cfg.tecDias !== undefined) fila.tec_dias = cfg.tecDias;

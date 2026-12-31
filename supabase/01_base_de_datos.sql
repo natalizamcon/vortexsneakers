@@ -3677,6 +3677,30 @@ returns jsonb language sql stable security definer set search_path = public as $
 $$;
 grant execute on function public.tienda_config() to anon, authenticated;
 
+-- =====================================================================
+--  ORDEN POR CATEGORÍAS
+--  { porCategoria, categorias: [nombres en orden], productos: [ids en orden] }
+-- =====================================================================
+alter table public.configuracion add column if not exists tienda_vitrina jsonb not null default '{}'::jsonb;
+
+create or replace function public.tienda_config()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('destinos', c.destinos, 'vigencia_horas', c.vigencia_horas,
+                            'whatsapp', c.whatsapp, 'paqueteria', c.paqueteria_cbba,
+                            'tec_subcategorias', to_jsonb(c.tec_subcategorias),
+                            'orden', to_jsonb(c.tienda_orden),
+                            'vitrina', c.tienda_vitrina,
+                            'paqueterias', coalesce((select jsonb_agg(p) from jsonb_array_elements(c.paqueterias) p
+                                                      where coalesce((p->>'activa')::boolean, true)), '[]'::jsonb),
+                            'tienda', case when coalesce((c.recojo_tienda->>'activa')::boolean, false)
+                                           then jsonb_build_object('nombre', coalesce(nullif(c.recojo_tienda->>'nombre', ''), 'Recojo en tienda'),
+                                                                   'zona', coalesce(c.recojo_tienda->>'zona', ''),
+                                                                   'indicaciones', coalesce(c.recojo_tienda->>'indicaciones', ''))
+                                           else null end)
+    from public.configuracion c where id = 1
+$$;
+grant execute on function public.tienda_config() to anon, authenticated;
+
 -- Avisar a Supabase que hay funciones nuevas
 notify pgrst, 'reload schema';
 

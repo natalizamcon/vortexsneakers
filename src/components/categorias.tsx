@@ -1,6 +1,6 @@
 // Categorías de tecnología: elegir una, crear otra ahí mismo y administrarlas (solo administradores).
 import { useState } from "react";
-import { Plus, X } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { Btn, Input, Modal, Spinner, useBusy, inputCls } from "./ui";
 import { norm } from "../lib/utils";
 import { SUGERIDAS } from "../lib/proveedor";
@@ -44,21 +44,33 @@ export function EditorCategorias({ db, actions }) {
   const usan = (s) => db.tec.filter((p) => p.subcategoria === s).length;
   const tiene = (t) => subs.some((s) => norm(s) === norm(limpia(t)));
   const agregar = (t) => run(async () => { if (await crearCategoria(t, db, actions)) setTexto(""); });
-  const quitar = (s) => {
-    const n = usan(s);
-    if (confirm(n ? `${n} producto(s) usan “${s}”. Si la quitas, la seguirán teniendo hasta que les pongas otra. ¿Quitar?` : `¿Quitar “${s}”?`)) run(async () => { await actions.setConfig({ tecSubcategorias: subs.filter((x) => x !== s) }); });
-  };
+  const [borrar, setBorrar] = useState(null); // categoría que se va a eliminar
+  const [destino, setDestino] = useState("");
+  // También las que ya no están en la lista pero algún producto todavía usa: así se pueden eliminar del todo
+  const todas = [...new Set<string>([...subs, ...db.tec.map((p) => p.subcategoria).filter(Boolean)])];
+  const pedirBorrar = (s) => { setDestino(""); setBorrar(s); };
+  const eliminar = () => run(async () => { if (await actions.eliminarCategoria(borrar, destino)) setBorrar(null); });
   const ideas = [...new Set([...SUGERIDAS.map(([, s]) => s), "Gaming"])].filter((s) => !tiene(s));
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
-        {subs.map((s) => <span key={s} className="inline-flex items-center gap-1 rounded-lg bg-slate-100 pl-3 text-sm font-medium text-slate-800">{s} <span className="text-xs text-slate-500">({usan(s)})</span><button type="button" disabled={busy} onClick={() => quitar(s)} className="w-9 h-9 grid place-items-center text-slate-400 hover:text-rose-600" aria-label={`Quitar categoría ${s}`}><X size={14} /></button></span>)}
+        {todas.map((s) => <span key={s} className="inline-flex items-center gap-1 rounded-lg bg-slate-100 pl-3 text-sm font-medium text-slate-800">{s} <span className="text-xs text-slate-500">({usan(s)})</span><button type="button" disabled={busy} onClick={() => pedirBorrar(s)} className="w-10 h-10 grid place-items-center text-rose-600 hover:bg-rose-50 rounded-lg" aria-label={`Eliminar categoría ${s}`} title="Eliminar"><Trash2 size={15} /></button></span>)}
+        {!todas.length && <span className="text-sm text-slate-500">No tienes categorías. Agrega una abajo.</span>}
       </div>
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (limpia(texto) && !tiene(texto) && !busy) agregar(texto); }}>
         <Input placeholder="Nueva categoría (ej.: Gaming)" aria-label="Nueva categoría" maxLength={60} value={texto} onChange={(e) => setTexto(e.target.value)} />
         <Btn type="submit" disabled={busy || !limpia(texto) || tiene(texto)}>{busy ? <Spinner /> : null} Agregar</Btn>
       </form>
       {limpia(texto) && tiene(texto) && <p className="text-xs text-amber-800">Esa categoría ya existe.</p>}
+      {borrar && (
+        <Modal title={`Eliminar “${borrar}”`} onClose={() => { if (!busy) setBorrar(null); }} footer={<><Btn variant="ghost" disabled={busy} onClick={() => setBorrar(null)}>Cancelar</Btn><Btn variant="danger" disabled={busy} onClick={eliminar}>{busy ? <Spinner /> : <Trash2 size={15} />} Eliminar categoría</Btn></>}>
+          {usan(borrar) ? (
+            <label className="block text-sm text-slate-700">{usan(borrar) === 1 ? "1 producto la usa" : `${usan(borrar)} productos la usan`}. No se borran: ¿a qué categoría pasan?
+              <select className={inputCls + " mt-2"} value={destino} disabled={busy} onChange={(e) => setDestino(e.target.value)} aria-label="Pasar los productos a"><option value="">Dejarlos sin categoría</option>{todas.filter((s) => s !== borrar).map((s) => <option key={s} value={s}>{s}</option>)}</select>
+            </label>
+          ) : <p className="text-sm text-slate-700">Ningún producto la usa.</p>}
+        </Modal>
+      )}
       {ideas.length > 0 && <div><div className="text-xs text-slate-500 mb-1.5">Ideas: toca para agregar</div><div className="flex flex-wrap gap-2">
         {ideas.map((s) => <button key={s} type="button" disabled={busy} onClick={() => agregar(s)} className="h-9 inline-flex items-center gap-1 rounded-lg border border-dashed border-purple-400 px-2.5 text-sm font-medium text-purple-700 disabled:opacity-50"><Plus size={14} /> {s}</button>)}
       </div></div>}
