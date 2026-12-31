@@ -134,7 +134,15 @@ export function leerProductos(filas: any[][], titulos: number, c: Columnas): { l
 }
 
 /** Subcategoría de la lista (o una sugerida por el nombre), siempre entre las que tú tienes */
-const SUGERIDAS: [RegExp, string][] = [
+export const SUGERIDAS: [RegExp, string][] = [
+  // Las específicas van primero; si no tienes esa categoría, se usa la general de más abajo
+  [/smart ?watch|reloj/, "Smartwatches"],
+  [/proyector/, "Proyectores"],
+  [/router|repetidor|access point|\bswitch\b/, "Redes"],
+  [/mochila|maletin/, "Mochilas"],
+  [/power ?bank|cargador|\bups\b/, "Carga y energía"],
+  [/webcam/, "Computación"],
+  [/camara|dash ?cam/, "Cámaras"],
   [/audifono|parlante|auricular|headset|microfono|soundbar|earbud/, "Audio"],
   [/\bssd\b|disco|memoria|pendrive|flash|micro ?sd|\bnvme\b|\bhdd\b/, "Almacenamiento"],
   [/mouse|teclado|monitor|laptop|notebook|webcam|computador|\bpc\b|impresora|router|tablet/, "Computación"],
@@ -144,7 +152,7 @@ export function elegirSubcategoria(f: { subcategoria: string; nombre: string; de
   const igual = (t) => propias.find((p) => norm(p) === norm(t).trim()) || "";
   if (f.subcategoria && igual(f.subcategoria)) return igual(f.subcategoria);
   const t = norm(f.nombre);
-  const s = SUGERIDAS.find(([re]) => re.test(t));
+  const s = SUGERIDAS.find(([re, cat]) => re.test(t) && igual(cat));
   return s ? igual(s[1]) : "";
 }
 

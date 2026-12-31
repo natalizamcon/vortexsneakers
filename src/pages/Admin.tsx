@@ -4,6 +4,7 @@ import { AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, Cart
 import { C, pad2, isoLocal, NOW, TODAY, tick, addDays, diffDays, bs, bs0, fdate, sum, ftime, COLORS, ESTADOS_PEDIDO, DEPARTAMENTOS, TIPOS_EVENTO, RECORDATORIOS, MESES, DIAS, DIAS_LARGO, evDate, fechaLarga, recLabel, agendaEvents, reminderState, TIPOS_ENTREGA, GASTO_CATS, saleTotal, saleCost, paidOf, payState, lotTotal, pCost, computeMetrics, MARCAS, colorHex, ROLES, ACCESO, permisos, exportarCSV } from "../lib/utils";
 import { Isotipo, Logo, Sneaker, Btn, PILL, Pill, Panel, Field, inputCls, Input, Select, Modal, Stat, PageHead, MRow, Table, Td, Note, ProductPhoto, useBusy, Spinner, PasswordInput } from "../components/ui";
 import { MapaPaqueteria, PAQUETERIA_INICIAL, RECOJO_TIENDA_INICIAL, coordsDeEnlace } from "../components/mapa";
+import { EditorCategorias } from "../components/categorias";
 import { VERSION } from "../version";
 
 export function Activity({ db, userName }) {
@@ -67,22 +68,15 @@ export function ConfigPage({ db, actions }) {
   );
 }
 
-/** Tecnología bajo pedido: margen general, redondeo, días y subcategorías */
+/** Tecnología bajo pedido: margen general, redondeo, días y categorías */
 function TecConfig({ db, cfg, actions }) {
   const [margen, setMargen] = useState(String(cfg.tecMargen));
   const [dias, setDias] = useState(String(cfg.tecDias));
   const [red, setRed] = useState(cfg.tecRedondeo);
-  const [sub, setSub] = useState("");
   const [busy, run] = useBusy();
   const m = Number(margen), d = Number(dias);
   const mal = margen.trim() === "" || !(m >= 0 && m <= 500) || !(Number.isInteger(d) && d >= 1 && d <= 60);
   const cambios = m !== cfg.tecMargen || d !== cfg.tecDias || red !== cfg.tecRedondeo;
-  const subs = cfg.tecSubcategorias;
-  const quitar = (s) => {
-    const n = db.tec.filter((p) => p.subcategoria === s).length;
-    if (confirm(n ? `${n} producto(s) usan “${s}”. Si la quitas, la seguirán teniendo hasta que les pongas otra. ¿Quitar?` : `¿Quitar “${s}”?`)) actions.setConfig({ tecSubcategorias: subs.filter((x) => x !== s) });
-  };
-  const nueva = sub.trim().slice(0, 60);
   return (
     <Panel title="Tecnología bajo pedido" sub="Precio de venta = precio del proveedor + margen, redondeado hacia arriba">
       <div className="grid lg:grid-cols-2 gap-4">
@@ -98,9 +92,8 @@ function TecConfig({ db, cfg, actions }) {
           </div>
         </div>
         <div>
-          <div className="text-xs font-medium text-slate-600 mb-1.5">Subcategorías</div>
-          <div className="flex flex-wrap gap-2 mb-3">{subs.map((s) => <Chip key={s} tone="Activa" onRemove={() => quitar(s)}>{s}</Chip>)}</div>
-          <div className="flex gap-2"><Input placeholder="Nueva subcategoría (ej.: Gaming)" value={sub} onChange={(e) => setSub(e.target.value)} /><Btn disabled={!nueva || subs.some((s) => s.toLowerCase() === nueva.toLowerCase())} onClick={async () => { if (await actions.setConfig({ tecSubcategorias: [...subs, nueva] })) setSub(""); }}>Agregar</Btn></div>
+          <div className="text-xs font-medium text-slate-600 mb-1.5">Categorías</div>
+          <EditorCategorias db={db} actions={actions} />
         </div>
       </div>
     </Panel>

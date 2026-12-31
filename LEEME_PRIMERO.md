@@ -263,13 +263,14 @@ Primero pega en Supabase el archivo `supabase/20_actualizacion_aviso_bajo_pedido
 - **Aviso “Bajo pedido”:** cada producto tiene el botón **Bajo pedido: oculto / se ve**. Al principio está oculto en todos. Tócalo donde quieras que el cliente lo vea y aplica los cambios. Oculto, el cliente ve solo “Entrega en X días hábiles” al abrir el producto.
 - **Mínimo 3 fotos:** si un producto entra con pocas, la app busca las demás en Digicorp (hasta 8). Para los que ya tienes, toca **Completar fotos** en Proveedor. Si no llega a 3, te dice cuáles son para que las subas tú.
 - **Reemplazar fotos al subir la lista:** si un producto de la lista tiene menos de 3 fotos, sale la casilla **Reemplazar las fotos** (ya marcada). Sube el juego completo y quita las viejas. Si no quieres cambiarlas, desmárcala antes de aplicar.
+- **Categorías:** en Proveedor toca **Categorías** para agregar o quitar las que quieras (solo administradores). También puedes crear una al elegir la de un producto: **+ Nueva categoría…**
 - **Características completas:** los productos nuevos traen solos la información detallada de Digicorp. Para los que ya tienes, toca **Actualizar información** en Proveedor. Tu descripción se queda arriba y el cliente abre el resto con **Ver características**.
 - **+ Fotos en cada producto:** en su misma fila ves cuántas tiene y subes las que quieras, sin cambiarles el nombre. El filtro **Faltan fotos** muestra solo los que no llegan a 3.
 - **Buscar en Digicorp:** si el código de tu lista no es el verdadero, busca el producto por nombre y tócalo: se corrige el código y se traen sus fotos. Usa ese mismo código en tu lista, porque con otro código entra como producto nuevo.
 - **Subir fotos en grupo:** arrastra muchas fotos con el código como nombre: `TF-T23-YW.jpg`, `TF-T23-YW-2.jpg`.
 - Toca el nombre de un producto para cambiar sus datos o fotos.
 
-**Configuración → Tecnología bajo pedido:** margen general, redondeo (Bs 1, 5 o 10), días de entrega y subcategorías.
+**Configuración → Tecnología bajo pedido:** margen general, redondeo (Bs 1, 5 o 10), días de entrega y categorías.
 
 **Pedidos de tecnología:**
 1. El cliente paga y sube su comprobante. El producto sigue en la tienda.

@@ -1,10 +1,11 @@
 // Panel "Proveedor" (admin e inventario): subir la lista de Digicorp, comparar precios y stock,
 // poner márgenes y aplicar los cambios a la tienda. También "Subir fotos en grupo".
 import { useState, useMemo, useRef, useEffect } from "react";
-import { Upload, FileSpreadsheet, RotateCcw, Images, Search, AlertTriangle, CheckCircle2, X, Trash2, ChevronDown, Star, Download, Link2 } from "lucide-react";
+import { Upload, FileSpreadsheet, RotateCcw, Images, Search, AlertTriangle, CheckCircle2, X, Trash2, ChevronDown, Star, Download, Link2, Tags } from "lucide-react";
 import { Btn, Field, Input, Select, Modal, Note, ProductPhoto, Spinner, useBusy, inputCls } from "../components/ui";
 import { bs0, bs, ftime, norm, exportarCSV } from "../lib/utils";
 import { precioVenta, leerArchivo, detectarColumnas, leerProductos, comparar, asignarFoto, codigosDeLinks, leerLink, elegirSubcategoria, normCodigo, aNumero, ESTADO_TXT, FOTOS_MINIMO, buscarDigicorp, parecido } from "../lib/proveedor";
+import { ElegirCategoria, CategoriasModal } from "../components/categorias";
 import type { Estado } from "../lib/proveedor";
 
 const TONO: Record<Estado, string> = {
@@ -48,7 +49,7 @@ function Zona({ onFiles, accept, multiple = false, children, disabled = false })
   );
 }
 
-export function Proveedor({ db, actions, toast, setModal }) {
+export function Proveedor({ db, can, actions, toast, setModal }) {
   const cfg = db.config;
   const inicial = { margen: String(cfg.tecMargen), redondeo: cfg.tecRedondeo, dias: String(cfg.tecDias) };
   const [gen, setGen] = useState(inicial);
@@ -61,6 +62,7 @@ export function Proveedor({ db, actions, toast, setModal }) {
   const [resumen, setResumen] = useState(null);
   const [fotosGrupo, setFotosGrupo] = useState(false);
   const [porLink, setPorLink] = useState(false);
+  const [verCategorias, setVerCategorias] = useState(false);
   const [buscarPara, setBuscarPara] = useState(null); // producto que se busca en Digicorp
   const [reemplazar, setReemplazar] = useState(true); // al subir una lista: cambiar las fotos de los que tienen menos de 4
   const [busy, run] = useBusy();
@@ -127,7 +129,8 @@ export function Proveedor({ db, actions, toast, setModal }) {
         </div>
         <div className="grid grid-cols-2 sm:flex gap-2">
           <Btn variant="outline" className="h-11" disabled={!db.tec.length} onClick={() => setFotosGrupo(true)}><Images size={16} className="shrink-0" /> <span>Subir fotos<span className="hidden sm:inline"> en grupo</span></span></Btn>
-          <Btn className="h-11 font-bold" disabled={busy} onClick={() => { setResumen(null); setPorLink(true); }}><Link2 size={16} /> Agregar por link</Btn>
+          {can?.admin && <Btn variant="outline" className="h-11" onClick={() => setVerCategorias(true)}><Tags size={16} /> Categorías</Btn>}
+          <Btn className="h-11 font-bold col-span-2" disabled={busy} onClick={() => { setResumen(null); setPorLink(true); }}><Link2 size={16} /> Agregar por link</Btn>
         </div>
       </div>
 
@@ -194,7 +197,7 @@ export function Proveedor({ db, actions, toast, setModal }) {
 
             <div>
               <div className={`hidden sm:grid ${COLS} gap-3 px-2 pb-2 text-xs font-semibold text-slate-500 border-b border-slate-200`}><span>Producto</span><span>Proveedor</span><span>Margen</span><span>Tu precio</span><span>Ganas Bs</span><span>En tienda</span></div>
-              {lista.slice(0, tope).map((f) => <Fila key={f.clave} f={f} p={f.id ? db.tec.find((x) => x.id === f.id) : null} repetido={!f.id && f.guardable ? parecido(f.nombre, db.tec) : null} actions={actions} buscar={setBuscarPara} ocupado={busy} margenGen={margenGen} subs={subs} editar={editar} abrirFicha={() => setModal({ type: "tec", id: f.id })} />)}
+              {lista.slice(0, tope).map((f) => <Fila key={f.clave} f={f} db={db} can={can} p={f.id ? db.tec.find((x) => x.id === f.id) : null} repetido={!f.id && f.guardable ? parecido(f.nombre, db.tec) : null} actions={actions} buscar={setBuscarPara} ocupado={busy} margenGen={margenGen} editar={editar} abrirFicha={() => setModal({ type: "tec", id: f.id })} />)}
               {!lista.length && <p className="py-8 text-center text-sm text-slate-500">No hay productos con ese filtro.</p>}
               {lista.length > tope && <Btn variant="outline" className="w-full mt-3" onClick={() => setTope(tope + 100)}><ChevronDown size={15} /> Ver más ({lista.length - tope})</Btn>}
             </div>
@@ -209,8 +212,9 @@ export function Proveedor({ db, actions, toast, setModal }) {
           </div>
         )}
       </section>
+      {verCategorias && <CategoriasModal db={db} actions={actions} onClose={() => setVerCategorias(false)} />}
       {buscarPara && <BuscarModal p={buscarPara} actions={actions} toast={toast} onClose={() => setBuscarPara(null)} />}
-      {porLink && <LinksModal db={db} actions={actions} toast={toast} onClose={() => setPorLink(false)} onListo={(r) => { setPorLink(false); setResumen(r); }} />}
+      {porLink && <LinksModal db={db} can={can} actions={actions} toast={toast} onClose={() => setPorLink(false)} onListo={(r) => { setPorLink(false); setResumen(r); }} />}
       {fotosGrupo && <FotosGrupoModal db={db} actions={actions} onClose={() => setFotosGrupo(false)} />}
     </div>
   );
@@ -270,7 +274,7 @@ function BuscarModal({ p, actions, toast, onClose }) {
   );
 }
 
-function Fila({ f, p, repetido, actions, buscar, ocupado, margenGen, subs, editar, abrirFicha }) {
+function Fila({ f, db, can, p, repetido, actions, buscar, ocupado, margenGen, editar, abrirFicha }) {
   const bloqueado = !f.guardable || f.agotado;
   const L = ({ children }) => <span className="sm:hidden block text-[11px] font-semibold text-slate-500">{children}</span>;
   return (
@@ -280,10 +284,7 @@ function Fila({ f, p, repetido, actions, buscar, ocupado, margenGen, subs, edita
         <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
           <span className="text-xs text-slate-500">{f.interno ? `${f.interno} · ` : ""}{f.codigo}</span>
           <span className={`text-[11px] font-bold rounded-md px-2 py-0.5 ${TONO[f.estado]}`}>{ESTADO_TXT[f.estado]}</span>
-          {f.guardable && <select value={f.subcategoria} onChange={(e) => editar(f.clave, { subcategoria: e.target.value })} aria-label={`Subcategoría de ${f.nombre}`} className={`text-xs rounded-md border bg-white px-1 py-0.5 max-w-36 ${f.subcategoria ? "border-slate-200 text-slate-600" : "border-amber-300 text-amber-800"}`}>
-            {!f.subcategoria && <option value="">Elige subcategoría</option>}
-            {[...new Set([...subs, f.subcategoria].filter(Boolean))].map((s: string) => <option key={s} value={s}>{s}</option>)}
-          </select>}
+          {f.guardable && <ElegirCategoria chica valor={f.subcategoria} onCambio={(v) => editar(f.clave, { subcategoria: v })} db={db} actions={actions} can={can} label={`Categoría de ${f.nombre}`} />}
           {f.guardable && <button type="button" aria-pressed={f.aviso} aria-label={`Aviso bajo pedido de ${f.nombre}`} onClick={() => editar(f.clave, { aviso: !f.aviso })} title="Elige si el cliente ve el aviso “Bajo pedido”" className={`text-[11px] font-semibold rounded-md border px-2 py-1 ${f.aviso ? "bg-purple-700 border-purple-700 text-white" : "bg-white border-slate-300 text-slate-600 hover:border-purple-400"}`}>Bajo pedido: {f.aviso ? "se ve" : "oculto"}</button>}
         </div>
         {repetido && <div className="mt-1 text-xs font-semibold text-rose-700 flex items-start gap-1"><AlertTriangle size={13} className="shrink-0 mt-0.5" /> Se parece a {repetido.codigo} ({repetido.marca}), que tiene otro código. Si es el mismo, apaga este o corrige el código en tu lista.</div>}
@@ -333,7 +334,7 @@ function ElegirColumnas({ archivo, setArchivo, leido }) {
     <details open className="rounded-xl border border-slate-200 p-3">
       <summary className="cursor-pointer text-sm font-semibold text-slate-900">Revisa las columnas de tu archivo</summary>
       <div className="mt-3 space-y-4">
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">{uno("codigo", "Código del proveedor", true)}{uno("nombre", "Nombre")}{uno("descripcion", "Descripción")}{uno("precio", "Precio (Bs)", true)}{uno("subcategoria", "Subcategoría")}</div>
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">{uno("codigo", "Código del proveedor", true)}{uno("nombre", "Nombre")}{uno("descripcion", "Descripción")}{uno("precio", "Precio (Bs)", true)}{uno("subcategoria", "Categoría")}</div>
         {varias("stock", "Stock en Cochabamba", "Marca CB Pacata y CB Hipódromo: se suman. Si dan 0, el producto queda agotado.")}
         {varias("fotos", "Fotos (enlaces)", "Puede ser una o varias columnas. Varias fotos en una celda van separadas con |.")}
         {!c.stock.length && <Note tone="rose">No elegiste la columna de stock: todos saldrían como agotados.</Note>}
@@ -376,7 +377,7 @@ function Resumen({ r, onCerrar, onFotos }) {
 }
 
 /** Pegar links de Digicorp: trae código, nombre, descripción y fotos; el precio se escribe a mano */
-function LinksModal({ db, actions, toast, onClose, onListo }) {
+function LinksModal({ db, can, actions, toast, onClose, onListo }) {
   const cfg = db.config;
   const [texto, setTexto] = useState("");
   const [filas, setFilas] = useState([]);
@@ -448,7 +449,7 @@ function LinksModal({ db, actions, toast, onClose, onListo }) {
             {f.descripcion && <p className="text-xs text-slate-500 line-clamp-2">{f.descripcion}</p>}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-end">
               <Field label="Precio Digicorp (Bs)"><Input inputMode="decimal" value={f.costoTxt} aria-label={`Precio del proveedor de ${f.codigo}`} placeholder="Ej.: 232" onChange={(e) => cambiar(f.clave, { costoTxt: e.target.value })} /></Field>
-              <Field label="Subcategoría"><Select value={f.subcategoria} onChange={(e) => cambiar(f.clave, { subcategoria: e.target.value })} options={[{ value: "", label: "— Elige —" }, ...[...new Set<string>([...cfg.tecSubcategorias, f.subcategoria].filter(Boolean))].map((s) => ({ value: s, label: s }))]} /></Field>
+              <Field label="Categoría"><ElegirCategoria valor={f.subcategoria} onCambio={(v) => cambiar(f.clave, { subcategoria: v })} db={db} actions={actions} can={can} label={`Categoría de ${f.codigo}`} /></Field>
               <Field label={f.precioFijo != null ? "Tu precio (a mano)" : "Tu precio (Bs)"}><div className="flex items-center gap-1"><Monto entero auto={auto} propio={f.precioFijo} disabled={!costo} label={`Tu precio de ${f.codigo}`} className="w-full min-w-0 font-bold" onCambio={(v) => cambiar(f.clave, { precioFijo: v })} />{f.precioFijo != null && <Volver label="Volver al precio automático" onClick={() => cambiar(f.clave, { precioFijo: null })} />}</div></Field>
               <div className={`h-10 flex items-center justify-center rounded-lg bg-slate-900 px-2 text-sm font-semibold ${precio && precio < costo ? "text-rose-300" : "text-cyan-300"}`}>{precio ? `${precio < costo ? "Pierdes" : "Ganas"} ${bs0(Math.abs(precio - costo))}` : "—"}</div>
             </div>
@@ -502,7 +503,7 @@ function FotosGrupoModal({ db, actions, onClose }) {
 }
 
 /** Ficha de un producto de tecnología: datos y fotos */
-export function TecModal({ db, id, actions, onClose }) {
+export function TecModal({ db, can, id, actions, onClose }) {
   const p = db.tec.find((x) => x.id === id);
   const [t, setT] = useState(() => (p ? { codigo: p.provCodigo, nombre: p.marca, descripcion: p.descripcion, subcategoria: p.subcategoria, costo: String(p.provPrecio), margen: p.margen == null ? "" : String(p.margen), precioFijo: p.precioFijo, dias: p.diasEntrega == null ? "" : String(p.diasEntrega), enTienda: p.enTienda, agotado: p.agotado, aviso: p.aviso } : null));
   const [busy, run] = useBusy();
@@ -536,7 +537,7 @@ export function TecModal({ db, id, actions, onClose }) {
       <Field label="Descripción"><textarea className={inputCls} rows={6} maxLength={10000} value={t.descripcion} onChange={set("descripcion")} /></Field>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         <Field label="Código del proveedor"><Input value={t.codigo} onChange={set("codigo")} /></Field>
-        <Field label="Subcategoría"><Select value={t.subcategoria} onChange={set("subcategoria")} options={[{ value: "", label: "— Elige —" }, ...[...new Set([...db.config.tecSubcategorias, p.subcategoria].filter(Boolean))].map((s) => ({ value: s, label: s }))] as any} /></Field>
+        <Field label="Categoría"><ElegirCategoria valor={t.subcategoria} onCambio={(v) => setT((x) => ({ ...x, subcategoria: v }))} db={db} actions={actions} can={can} /></Field>
         <Field label="Precio del proveedor (Bs)"><Input type="number" inputMode="decimal" value={t.costo} onChange={set("costo")} /></Field>
         <Field label="Margen propio (%)" hint={`Vacío = general (${db.config.tecMargen}%)`}><Input type="number" inputMode="decimal" value={t.margen} placeholder={String(db.config.tecMargen)} onChange={(e) => setT({ ...t, margen: e.target.value, precioFijo: null })} /></Field>
         <Field label="Días de entrega" hint={`Vacío = general (${db.config.tecDias})`}><Input type="number" inputMode="numeric" value={t.dias} placeholder={String(db.config.tecDias)} onChange={set("dias")} /></Field>
