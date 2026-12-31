@@ -5,7 +5,7 @@ import { norm, C, pad2, isoLocal, NOW, TODAY, tick, addDays, diffDays, bs, bs0, 
 import { FORMATOS, ENCUADRE_INICIAL, cargarFoto, dibujarImagen, lienzoABlob, descargarBlob } from "../lib/postImage";
 import { PhotoPicker, PhotoViewer } from "../components/photos";
 import { CropModal, RecortarVarias } from "../components/recorte";
-import { VideoPicker, VideoThumb, VideoPlayer } from "../components/videos";
+import { VideoPicker, VideoThumb, VideoPlayer, VideosDelPar } from "../components/videos";
 import { Isotipo, Logo, Sneaker, Btn, PILL, Pill, Panel, Field, inputCls, Input, Select, Modal, Stat, PageHead, MRow, Table, Td, Note, ProductPhoto, useBusy, Spinner, PasswordInput } from "../components/ui";
 
 export function ProductCard({ p, onClick, children, selected = undefined, onZoom = null }) {
@@ -740,29 +740,6 @@ function VideoNuevo({ file, onQuitar }) {
       </VideoThumb>
       {ver && url && <VideoPlayer url={url} title="Video nuevo" onClose={() => setVer(false)} />}
     </>
-  );
-}
-
-// Ficha del par: sus videos (ver, agregar, eliminar)
-function VideosDelPar({ p, actions, can }) {
-  const [ver, setVer] = useState(null);
-  const [estado, setEstado] = useState("");
-  const [busy, run] = useBusy();
-  const agregar = (fs) => run(async () => { await actions.addVideos(p.id, fs, setEstado); setEstado(""); });
-  return (
-    <div>
-      <div className="text-xs font-semibold text-slate-700 mb-1.5 flex items-center gap-1.5"><Video size={13} /> Videos{p.videos.length ? ` (${p.videos.length})` : ""}</div>
-      <div className="flex gap-2 overflow-x-auto vx-noscroll">
-        {p.videos.map((v) => (
-          <VideoThumb key={v.id} v={v} onClick={() => setVer(v)} className="w-24 h-16 shrink-0 rounded-lg">
-            {can.inv && <button type="button" disabled={busy} className="absolute top-0.5 right-0.5 p-1 rounded bg-white text-rose-600" aria-label="Eliminar video" onClick={() => { if (confirm("¿Eliminar este video?")) run(() => actions.deleteVideo(v, p.codigo)); }}><Trash2 size={12} /></button>}
-          </VideoThumb>
-        ))}
-        {can.inv && !busy && <VideoPicker compact onFiles={agregar} />}
-      </div>
-      {busy && <div className="mt-2 text-xs text-slate-600 flex items-center gap-2"><Spinner /> {estado || "Trabajando…"}</div>}
-      {ver && <VideoPlayer url={ver.url} title={`${p.codigo} · ${p.marca} ${p.modelo}`} onClose={() => setVer(null)} />}
-    </div>
   );
 }
 

@@ -101,6 +101,7 @@ export async function cargarTodo(esAdmin: boolean) {
       recojoTienda: c.recojo_tienda && typeof c.recojo_tienda === "object" ? c.recojo_tienda : null,
       tecMargen: c.tec_margen == null ? 25 : num(c.tec_margen), tecRedondeo: num(c.tec_redondeo) || 10, tecDias: num(c.tec_dias) || 3,
       tecSubcategorias: Array.isArray(c.tec_subcategorias) ? c.tec_subcategorias : [], tecActualizado: c.tec_actualizado || null,
+      tiendaOrden: Array.isArray(c.tienda_orden) ? c.tienda_orden : null, // null = falta pegar la actualización 21
     },
   };
 }
@@ -519,7 +520,8 @@ export function crearAcciones({ db, me, recargar, toast }) {
     async eliminarTec(p) {
       const { data, error } = await supabase.rpc("tec_eliminar", { p_id: p.id });
       if (error) return fallo(error);
-      if (data?.rutas?.length) await supabase.storage.from(BUCKET).remove(data.rutas);
+      const archivos = data?.oculto ? [] : [...(data?.rutas || []), ...p.videos.flatMap((v) => [v.ruta, v.portada].filter(Boolean))];
+      if (archivos.length) await supabase.storage.from(BUCKET).remove(archivos);
       toast(data?.oculto ? `${p.codigo} ya tuvo pedidos: no se borra, quedó oculto en la tienda.` : `${p.codigo} eliminado.`);
       await recargar();
       return true;
@@ -543,7 +545,7 @@ export function crearAcciones({ db, me, recargar, toast }) {
           const { sobra } = cola.shift();
           const { data, error } = await supabase.rpc("tec_eliminar", { p_id: sobra.id });
           if (error) { r.errores.push(sobra.codigo); continue; }
-          if (data?.oculto) r.ocultos++; else r.quitados++;
+          if (data?.oculto) r.ocultos++; else { r.quitados++; rutas.push(...sobra.videos.flatMap((v) => [v.ruta, v.portada].filter(Boolean))); }
           rutas.push(...(data?.rutas || []));
           onEstado(`Quitando repetidos: ${r.quitados + r.ocultos} de ${pares.length}`);
         }
@@ -734,6 +736,7 @@ export function crearAcciones({ db, me, recargar, toast }) {
       if (cfg.paqueteria !== undefined) fila.paqueteria_cbba = String(cfg.paqueteria).trim().slice(0, 300);
       if (cfg.paqueterias !== undefined) fila.paqueterias = cfg.paqueterias;
       if (cfg.recojoTienda !== undefined) fila.recojo_tienda = cfg.recojoTienda;
+      if (cfg.tiendaOrden !== undefined) fila.tienda_orden = cfg.tiendaOrden;
       if (cfg.tecMargen !== undefined) fila.tec_margen = cfg.tecMargen;
       if (cfg.tecRedondeo !== undefined) fila.tec_redondeo = cfg.tecRedondeo;
       if (cfg.tecDias !== undefined) fila.tec_dias = cfg.tecDias;

@@ -31,15 +31,16 @@ Dueños: dos socios (administradores). Roles: admin, vendedor, inventario. Clien
 - `src/App.tsx`: sesión (tienda / sistema / sin acceso), menú, ventanas (`modal.type`).
 - `src/lib/data.ts`: carga de datos (`cargarTodo`) y todas las acciones (`crearAcciones`).
 - `src/lib/utils.ts`: cálculos (métricas, ganancias, regalos), formatos, constantes.
-- `src/pages/`: Dashboard, Inventory, Lots, Sales (reservas, ventas, pedidos), Clients, Finance, Admin (config, usuarios), Tienda (pública), Qr, Pagos (comprobantes), Proveedor (lista de Digicorp, márgenes, fotos en grupo).
+- `src/pages/`: Dashboard, Inventory, Lots, Sales (reservas, ventas, pedidos), Clients, Finance, Admin (config, usuarios), Tienda (pública), Qr, Pagos (comprobantes), Orden (qué va primero en la tienda), Proveedor (lista de Digicorp, márgenes, fotos en grupo).
 - `src/components/`: ui (Modal, Btn…), photos, recorte, videos, carrusel, mapa, search.
-- `src/lib/atras.ts`: botón atrás del celular. `src/lib/bloqueo.ts`: la página no se mueve con ventanas abiertas.
+- `src/lib/atras.ts`: botón atrás del celular (una entrada del historial por paso, creada con un toque; nunca hacer `pushState` al retroceder, Chrome la ignora y se sale de la app). `src/lib/bloqueo.ts`: la página no se mueve con ventanas abiertas.
 
 ## Reglas de negocio clave
 - Cada par es único (código V001…). Fardos/lotes con costo; ganancia líquida = ventas − costo (los regalos solo descuentan su costo).
 - Tienda: sin reservas, **se lo lleva quien pague primero** (el par se aparta al subir el comprobante). Pago con QR + comprobante; el personal aprueba o rechaza (rechazo = pares vuelven al catálogo; al aprobar se registra la venta y se borra el comprobante).
 - Tres formas de entrega en la tienda (`modo`): `cochabamba` = recoger en paquetería (lista configurable, ej. MARKET B, Av. Heroínas entre Ayacucho y Junín), `tienda` = recoger en nuestra tienda/domicilio (`configuracion.recojo_tienda`; la dirección exacta solo la ve el cliente que ya pagó; CI opcional; la venta queda como "Recojo en punto"), `envio` = encomienda a otro departamento. No hay envíos al extranjero.
 - **Tecnología bajo pedido** (`productos.tipo = 'Tecnología'`, códigos T001…): no es única ni se bloquea; se compara por `prov_codigo`; precio = costo + margen, redondeado hacia arriba (lo calcula la base), salvo que tenga `precio_fijo` (puesto a mano), que manda siempre. En la app: `db.products` = solo tenis, `db.tec` = tecnología, `db.todos` = ambos. Carrito mixto = dos pedidos. No se aprueba el pago sin confirmar con el proveedor. El cliente nunca ve costo, margen ni código del proveedor.
+- Orden de la tienda (`pages/Orden.tsx`): `configuracion.tienda_orden` (uuid[]) dice qué productos van primero; lo publica `tienda_config` como `orden`. Los demás, por fecha de ingreso.
 - Listas sin repetidos: `comparar` busca primero por código y luego por nombre (`src/lib/repetidos.ts`: marca, modelo, medidas y color). "igual" = se actualiza el que ya existe; "parecido" = entra apagado y no se guarda si no lo encienden.
 - Características: se leen de `assets.descripcionExtendida` de Digicorp, se pasan a texto (nunca se muestra su HTML) y se guardan en `descripcion` después de una línea `Características`. `tec_aplicar`/`tec_guardar` cortan a 2000 letras: lo más largo se guarda con `descripcionLarga`.
 - El aviso "Bajo pedido" es opcional por producto (`ver_bajo_pedido`, apagado por defecto): el cliente solo lo ve si está encendido; si no, ve "Entrega en X días hábiles". Portada de la tienda: solo "Lo que buscas, al mejor precio." y los 3 pasos. La primera foto lleva logo y, si su fondo es blanco, colores suaves de la marca (`components/marca.tsx`, solo visual: no cambia el archivo).

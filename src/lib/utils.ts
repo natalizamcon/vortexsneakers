@@ -128,7 +128,7 @@ export const fcm = (cm) => (cm ? `${String(cm).replace(".", ",")} cm` : "");
 export const ROLES = { admin: "Administrador", vendedor: "Vendedor", inventario: "Encargado de inventario" };
 /** Qué secciones ve cada rol */
 export const ACCESO = {
-  admin: ["dashboard", "agenda", "inventario", "lotes", "proveedor", "reservas", "ventas", "pedidos", "clientes", "finanzas", "reportes", "usuarios", "actividad", "config"],
+  admin: ["dashboard", "agenda", "inventario", "lotes", "proveedor", "orden", "reservas", "ventas", "pedidos", "clientes", "finanzas", "reportes", "usuarios", "actividad", "config"],
   vendedor: ["agenda", "inventario", "reservas", "ventas", "pedidos", "clientes"],
   inventario: ["agenda", "inventario", "lotes", "proveedor", "pedidos"],
 };

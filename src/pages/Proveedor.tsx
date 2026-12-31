@@ -1,11 +1,12 @@
 // Panel "Proveedor" (admin e inventario): subir la lista de Digicorp, comparar precios y stock,
 // poner márgenes y aplicar los cambios a la tienda. También "Subir fotos en grupo".
 import { useState, useMemo, useRef, useEffect } from "react";
-import { Upload, FileSpreadsheet, RotateCcw, Images, Search, AlertTriangle, CheckCircle2, X, Trash2, ChevronDown, Star, Download, Link2, Tags, Copy } from "lucide-react";
+import { Upload, FileSpreadsheet, RotateCcw, Images, Search, AlertTriangle, CheckCircle2, X, Trash2, ChevronDown, Star, Download, Link2, Tags, Copy, Video } from "lucide-react";
 import { Btn, Field, Input, Select, Modal, Note, ProductPhoto, Spinner, useBusy, inputCls } from "../components/ui";
 import { bs0, bs, ftime, norm, exportarCSV } from "../lib/utils";
 import { precioVenta, leerArchivo, detectarColumnas, leerProductos, comparar, asignarFoto, codigosDeLinks, leerLink, elegirSubcategoria, normCodigo, aNumero, ESTADO_TXT, FOTOS_MINIMO, buscarDigicorp } from "../lib/proveedor";
 import { buscarRepetidos, masParecido } from "../lib/repetidos";
+import { VideosDelPar } from "../components/videos";
 import { ElegirCategoria, CategoriasModal } from "../components/categorias";
 import type { Estado } from "../lib/proveedor";
 
@@ -281,7 +282,7 @@ function RepetidosModal({ pares, actions, toast, onClose }) {
           ))}
         </fieldset>
       )}
-      <p className="text-xs text-slate-500">Se queda el que tiene más fotos, con su código y sus características. Los que ya tuvieron pedidos no se borran: se ocultan.</p>
+      <p className="text-xs text-slate-500">Se queda el que tiene video o más fotos, con su código y sus características. Los que ya tuvieron pedidos no se borran: se ocultan.</p>
       {seguros.length > 0 && <div className="space-y-2"><h3 className="text-sm font-bold text-slate-900">Repetidos ({seguros.length})</h3>{seguros.map(filaDe)}</div>}
       {dudas.length > 0 && <div className="space-y-2"><h3 className="text-sm font-bold text-slate-900">No es seguro: marca solo los que sean el mismo ({dudas.length})</h3>{dudas.map(filaDe)}</div>}
     </Modal>
@@ -294,6 +295,9 @@ const COLS = "sm:grid-cols-[minmax(0,1fr)_96px_126px_126px_80px_62px]";
 function FotosFila({ p, actions, buscar, abrirFicha, ocupado }) {
   const [subiendo, run] = useBusy();
   const [encima, setEncima] = useState(false);
+  const [estadoVideo, setEstadoVideo] = useState("");
+  const [conVideo, runVideo] = useBusy();
+  const subirVideo = (fs) => runVideo(async () => { await actions.addVideos(p.id, fs, setEstadoVideo); setEstadoVideo(""); });
   const pocas = p.fotos < FOTOS_MINIMO;
   const subir = (fs) => { const imgs = fs.filter((x) => /^image\//.test(x.type) || /\.(jpe?g|png|webp|heic)$/i.test(x.name)); if (imgs.length && !subiendo) run(async () => { await actions.addPhotos(p.id, imgs); }); };
   return (
@@ -303,6 +307,10 @@ function FotosFila({ p, actions, buscar, abrirFicha, ocupado }) {
       <label className={`h-9 inline-flex items-center gap-1 rounded-md border-2 border-dashed px-2.5 text-xs font-bold cursor-pointer ${pocas ? "border-amber-400 bg-amber-50 text-amber-900" : "border-slate-300 text-slate-600"} ${subiendo || ocupado ? "opacity-50 pointer-events-none" : ""}`}>
         {subiendo ? <Spinner /> : <Images size={14} />} {subiendo ? "Subiendo…" : "+ Fotos"}
         <input type="file" accept="image/*" multiple className="sr-only" aria-label={`Subir fotos de ${p.marca}`} disabled={subiendo || ocupado} onChange={(e) => { const fs = Array.from(e.target.files || []); e.target.value = ""; subir(fs); }} />
+      </label>
+      <label className={`h-9 inline-flex items-center gap-1 rounded-md border-2 border-dashed border-slate-300 px-2.5 text-xs font-bold text-slate-600 cursor-pointer ${conVideo || ocupado ? "opacity-50 pointer-events-none" : ""}`}>
+        {conVideo ? <Spinner /> : <Video size={14} />} {conVideo ? estadoVideo || "Subiendo…" : `+ Video${p.videos.length ? ` (${p.videos.length})` : ""}`}
+        <input type="file" accept="video/*" multiple className="sr-only" aria-label={`Subir videos de ${p.marca}`} disabled={conVideo || ocupado} onChange={(e) => { const fs = Array.from(e.target.files || []).slice(0, 3); e.target.value = ""; if (fs.length) subirVideo(fs); }} />
       </label>
       <button type="button" disabled={subiendo || ocupado} onClick={() => buscar(p)} className="h-9 inline-flex items-center gap-1 rounded-md bg-purple-50 text-purple-700 px-2.5 text-xs font-bold disabled:opacity-50" aria-label={`Buscar ${p.marca} en Digicorp`}><Search size={13} /> Buscar en Digicorp</button>
       {pocas && <span className="text-[11px] font-semibold text-amber-800">{p.fotos ? `Tiene ${p.fotos}` : "Sin fotos"} · mínimo {FOTOS_MINIMO}</span>}
@@ -603,6 +611,7 @@ export function TecModal({ db, can, id, actions, onClose }) {
           <input ref={entrada} type="file" accept="image/*" multiple className="sr-only" onChange={(e) => { const fs = Array.from(e.target.files || []); e.target.value = ""; if (fs.length) run(async () => { await actions.addPhotos(p.id, fs); }); }} />
         </div>
       </div>
+      <VideosDelPar p={p} actions={actions} can={{ inv: true }} />
       <Field label="Nombre"><Input value={t.nombre} maxLength={160} onChange={set("nombre")} /></Field>
       <Field label="Descripción"><textarea className={inputCls} rows={6} maxLength={10000} value={t.descripcion} onChange={set("descripcion")} /></Field>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">

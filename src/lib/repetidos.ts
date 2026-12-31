@@ -70,9 +70,9 @@ export function masParecido(nombre: string, productos: any[]): { p: any; tipo: "
   return mejor && { p: mejor.p, tipo: mejor.tipo };
 }
 
-/** Productos repetidos que ya están en la tienda. Se queda el que tiene más fotos (si empatan, el más antiguo) */
+/** Productos repetidos que ya están en la tienda. Se queda el que tiene video o más fotos (si empatan, el más antiguo) */
 export function buscarRepetidos(tec: any[]): { queda: any; sobra: any; seguro: boolean }[] {
-  const orden = tec.filter((p) => p.enTienda).sort((a, b) => b.fotos - a.fotos || a.codigo.localeCompare(b.codigo, "es", { numeric: true }));
+  const orden = tec.filter((p) => p.enTienda).sort((a, b) => (b.videos?.length || 0) - (a.videos?.length || 0) || b.fotos - a.fotos || a.codigo.localeCompare(b.codigo, "es", { numeric: true }));
   const quedan = [], pares = [], conPar = new Set();
   for (const p of orden) {
     const m = masParecido(p.marca, quedan);

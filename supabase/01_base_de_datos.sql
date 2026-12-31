@@ -2479,25 +2479,7 @@ declare
   v_revisar text[] := '{}';
 begin
   perform set_config('vortex.interno', 'si', true);
-  for d in
-    select a.id, a.codigo, a.marca, a.modelo, min(b.codigo) as gemelo
-      from public.productos a
-      join public.productos b on public._mismo_par(a, b)
-     where a.estado = 'Disponible'
-       and b.estado <> 'Eliminado'
-       and not exists (select 1 from public.producto_videos v where v.producto_id = a.id)
-       and exists (select 1 from public.producto_videos v where v.producto_id = b.id)
-       and not exists (select 1 from public.reservas r where r.producto_id = a.id)
-       and not exists (select 1 from public.venta_items i where i.producto_id = a.id)
-     group by a.id, a.codigo, a.marca, a.modelo
-     order by a.codigo
-  loop
-    insert into public.archivos_por_borrar(ruta)
-      select ruta from public.producto_fotos where producto_id = d.id on conflict do nothing;
-    delete from public.productos where id = d.id;
-    perform public._audit(null, 'Eliminó par duplicado', d.codigo, d.marca || ' ' || coalesce(d.modelo, '') || ' — copia sin video de ' || d.gemelo);
-    v_borrados := v_borrados || (d.codigo || ' (copia de ' || d.gemelo || ')');
-  end loop;
+  -- (La eliminación automática de copias fue una sola vez, en la actualización 13. Aquí solo se avisa.)
 
   -- Iguales pero ninguno tiene video: no se tocan, solo se avisan para revisarlos
   select coalesce(array_agg(x order by x), '{}') into v_revisar from (
@@ -3670,6 +3652,30 @@ grant execute on function public.tec_aplicar(jsonb, jsonb) to authenticated;
 grant execute on function public.tec_guardar(uuid, jsonb) to authenticated;
 grant execute on function public.tec_eliminar(uuid) to authenticated;
 grant execute on function public.tec_confirmar_proveedor(uuid) to authenticated;
+
+-- =====================================================================
+--  ORDEN DE LA TIENDA
+--  Productos que van primero, en el orden que elige el administrador.
+--  Los demás salen después (los más nuevos primero).
+-- =====================================================================
+alter table public.configuracion add column if not exists tienda_orden uuid[] not null default '{}';
+
+create or replace function public.tienda_config()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('destinos', c.destinos, 'vigencia_horas', c.vigencia_horas,
+                            'whatsapp', c.whatsapp, 'paqueteria', c.paqueteria_cbba,
+                            'tec_subcategorias', to_jsonb(c.tec_subcategorias),
+                            'orden', to_jsonb(c.tienda_orden),
+                            'paqueterias', coalesce((select jsonb_agg(p) from jsonb_array_elements(c.paqueterias) p
+                                                      where coalesce((p->>'activa')::boolean, true)), '[]'::jsonb),
+                            'tienda', case when coalesce((c.recojo_tienda->>'activa')::boolean, false)
+                                           then jsonb_build_object('nombre', coalesce(nullif(c.recojo_tienda->>'nombre', ''), 'Recojo en tienda'),
+                                                                   'zona', coalesce(c.recojo_tienda->>'zona', ''),
+                                                                   'indicaciones', coalesce(c.recojo_tienda->>'indicaciones', ''))
+                                           else null end)
+    from public.configuracion c where id = 1
+$$;
+grant execute on function public.tienda_config() to anon, authenticated;
 
 -- Avisar a Supabase que hay funciones nuevas
 notify pgrst, 'reload schema';

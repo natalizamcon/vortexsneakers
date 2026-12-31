@@ -1,6 +1,6 @@
 // Tienda en línea de VORTEX SNEAKERS: catálogo público, cuenta de cliente y pedidos.
 // Aquí NUNCA se leen tablas internas: todo llega de funciones que solo devuelven datos de compra.
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef, useLayoutEffect } from "react";
 import {
   ShoppingBag, Search, X, ZoomIn, Check, Plus, Trash2, Store, Truck, Package, Clock, LogOut, User,
   CheckCircle2, AlertTriangle, Timer, ChevronRight, ChevronLeft, MapPin, Ruler, RefreshCw, QrCode, Download, Eye, ArrowLeft, Upload, Camera, FileText, Play,
@@ -9,7 +9,7 @@ import { supabase, fotoUrl, mensajeError, comprimirImagen, BUCKET_COMPROBANTES }
 import { bs0, fcm, colorHex, norm, ftime, fdate, DEPARTAMENTOS, EN_CAMINO, MOTIVO_SIN_STOCK } from "../lib/utils";
 import { Logo, Isotipo, Btn, Field, Input, Select, inputCls, Modal, PasswordInput, ProductPhoto, Spinner, Pill, useBusy } from "../components/ui";
 import { PhotoViewer } from "../components/photos";
-import { fijarAvisoSalir, usePaginaAtras } from "../lib/atras";
+import { fijarAvisoSalir, usePaginaAtras, registrarPasos, alturaActual } from "../lib/atras";
 import { VideoThumb, VideoPlayer } from "../components/videos";
 import { Carrusel } from "../components/carrusel";
 import { FotoMarca } from "../components/marca";
@@ -48,9 +48,11 @@ const aPar = (x) => ({
 export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVista = () => {} }) {
   // En la vista previa del equipo, la lista de pares se guarda aparte para no mezclarla
   const llaveBolsa = vistaPrevia ? BOLSA_KEY + "-vista" : BOLSA_KEY;
-  const [cat, setCat] = useState(null);
+  const [catalogo, setCat] = useState(null);
+  const [cfgLista, setCfgLista] = useState(false);
+  const cat = cfgLista ? catalogo : null; // se espera la configuración para que los productos no cambien de lugar
   const [error, setError] = useState("");
-  const [cfg, setCfg] = useState({ destinos: DEPARTAMENTOS, vigencia_horas: 48, whatsapp: "62035357", paqueteria: "", paqueterias: [PAQUETERIA_INICIAL], tienda: null, subcategorias: [] });
+  const [cfg, setCfg] = useState({ destinos: DEPARTAMENTOS, vigencia_horas: 48, whatsapp: "62035357", paqueteria: "", paqueterias: [PAQUETERIA_INICIAL], tienda: null, subcategorias: [], orden: [] });
   const [vista, setVista] = useState("catalogo");
   const [seccion, setSeccion] = useState("Todo"); // Todo | Tenis | Tecnología
   const [sub, setSub] = useState("Todas");
@@ -58,7 +60,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
   const [talla, setTalla] = useState("");
   const [medida, setMedida] = useState("");
   const [categoria, setCategoria] = useState("Todas");
-  const [orden, setOrden] = useState("recientes");
+  const [orden, setOrden] = useState("tienda"); // "tienda" = el orden que eligieron los administradores
   const [bolsa, setBolsa] = useState(() => leer(llaveBolsa, []));
   const [detalle, setDetalle] = useState(null);
   const [visor, setVisor] = useState(null);
@@ -76,11 +78,28 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
   }, []);
   // Botón "atrás" del celular: vuelve al catálogo en vez de salir de la tienda
   useEffect(() => { fijarAvisoSalir((t) => toast(t)); }, [toast]);
+  // Recuerda cada paso (sección, filtros, búsqueda, pedidos) con la altura de la página, para volver justo ahí
+  const lugar = { vista, seccion, sub, q, talla, medida, categoria, orden };
+  const clave = JSON.stringify({ ...lugar, q: !!q }); // escribir en el buscador cuenta como un solo paso
+  const previos = useRef([]), ultimo = useRef({ clave, lugar }), volverA = useRef(null);
+  useLayoutEffect(() => {
+    if (ultimo.current.clave !== clave) {
+      if (volverA.current != null) { window.scrollTo(0, volverA.current); volverA.current = null; }
+      else { previos.current = [...previos.current, { lugar: ultimo.current.lugar, y: alturaActual() }].slice(-20); registrarPasos(); }
+    }
+    ultimo.current = { clave, lugar };
+  });
   usePaginaAtras(() => {
+    const p = previos.current.pop();
+    if (p) {
+      volverA.current = p.y;
+      setVista(p.lugar.vista); setSeccion(p.lugar.seccion); setSub(p.lugar.sub); setQ(p.lugar.q); setTalla(p.lugar.talla); setMedida(p.lugar.medida); setCategoria(p.lugar.categoria); setOrden(p.lugar.orden);
+      return true;
+    }
     if (vista !== "catalogo") { setVista("catalogo"); window.scrollTo(0, 0); return true; }
     if (vistaPrevia) { onSalirVista(); return true; }
     return false;
-  });
+  }, () => previos.current.length || (vista !== "catalogo" ? 1 : 0));
 
   const cargar = useCallback(async () => {
     const { data, error } = await supabase.rpc("catalogo_publico");
@@ -98,7 +117,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
 
   useEffect(() => {
     cargar();
-    supabase.rpc("tienda_config").then(({ data }) => { if (data) setCfg({ destinos: data.destinos?.length ? data.destinos : DEPARTAMENTOS, vigencia_horas: data.vigencia_horas || 48, whatsapp: data.whatsapp || "62035357", paqueteria: data.paqueteria || "", paqueterias: Array.isArray(data.paqueterias) ? data.paqueterias : [PAQUETERIA_INICIAL], tienda: data.tienda || null, subcategorias: data.tec_subcategorias || [] }); });
+    supabase.rpc("tienda_config").then(({ data }) => { if (data) setCfg({ destinos: data.destinos?.length ? data.destinos : DEPARTAMENTOS, vigencia_horas: data.vigencia_horas || 48, whatsapp: data.whatsapp || "62035357", paqueteria: data.paqueteria || "", paqueterias: Array.isArray(data.paqueterias) ? data.paqueterias : [PAQUETERIA_INICIAL], tienda: data.tienda || null, subcategorias: data.tec_subcategorias || [], orden: Array.isArray(data.orden) ? data.orden : [] }); }).then(() => setCfgLista(true), () => setCfgLista(true));
     const t = setInterval(cargar, 60000);
     const vis = () => { if (document.visibilityState === "visible") cargar(); };
     document.addEventListener("visibilitychange", vis);
@@ -145,10 +164,15 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
       const cmOk = !pideCm || cm != null;
       return textos.every((w) => t.includes(w)) && numOk && cmOk && (!talla || String(p.talla) === talla) && (!medida || Number(p.cm) === Number(medida)) && (categoria === "Todas" || p.categoria === categoria);
     });
+    if (orden === "tienda" && cfg.orden.length) {
+      const lugar = new Map<string, number>(cfg.orden.map((id, i) => [id, i]));
+      const de = (p) => lugar.get(p.id) ?? Infinity;
+      l = [...l].sort((a, b) => (de(a) === de(b) ? 0 : de(a) - de(b)));
+    }
     if (orden === "menor") l = [...l].sort((a, b) => a.precio - b.precio);
     if (orden === "mayor") l = [...l].sort((a, b) => b.precio - a.precio);
     return l;
-  }, [cat, q, talla, medida, categoria, orden, verSeccion, verSub]);
+  }, [cat, q, talla, medida, categoria, orden, verSeccion, verSub, cfg.orden]);
   const filtrando = !!(q || talla || medida || categoria !== "Todas" || (verSeccion === "Tecnología" && verSub !== "Todas"));
   const limpiar = () => { setQ(""); setTalla(""); setMedida(""); setCategoria("Todas"); setSub("Todas"); };
   const enSeccion = verSeccion === "Todo" ? (cat || []).length : verSeccion === "Tenis" ? tenis.length : tec.length;
@@ -185,7 +209,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
   };
   // Foto de la tarjeta desde donde sale volando el par
   const fotoDe = (e) => { const art = e.currentTarget.closest("article"); return art?.querySelector("img") || art?.querySelector(".vx-photo") || e.currentTarget; };
-  const comprarYa = (p) => { setDetalle(null); setDirecto(p.id); };
+  const comprarYa = (p) => setDirecto(p.id); // el detalle queda debajo: atrás vuelve a él
   const enBolsaLista = (cat || []).filter((p) => bolsa.includes(p.id));
   const hayBarra = bolsa.length > 0 && !bolsaAbierta && !directo;
   const irAlInicio = () => {
@@ -292,7 +316,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
                   <Select value={categoria} onChange={(e) => setCategoria(e.target.value)} options={categorias.map((c) => ({ value: c, label: c === "Todas" ? "Todos" : c }))} aria-label="Categoría" />
                 </label>}
                 <label className="block min-w-0"><span className="text-xs font-semibold text-slate-600">Ordenar</span>
-                  <Select value={orden} onChange={(e) => setOrden(e.target.value)} options={[{ value: "recientes", label: "Más nuevos" }, { value: "menor", label: "Menor precio" }, { value: "mayor", label: "Mayor precio" }]} aria-label="Ordenar" />
+                  <Select value={orden} onChange={(e) => setOrden(e.target.value)} options={[...(cfg.orden.length ? [{ value: "tienda", label: "Recomendados" }, { value: "recientes", label: "Más nuevos" }] : [{ value: "tienda", label: "Más nuevos" }]), { value: "menor", label: "Menor precio" }, { value: "mayor", label: "Mayor precio" }]} aria-label="Ordenar" />
                 </label>
               </div>
               {cat && (
@@ -374,7 +398,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
           onQuitar={(id) => (directo ? setDirecto(null) : setBolsa(bolsa.filter((x) => x !== id)))}
           onClose={() => { setBolsaAbierta(false); setDirecto(null); }}
           onNecesitaCuenta={() => { if (vistaPrevia) { toast("Vista de cliente: aquí el cliente crearía su cuenta y enviaría el pedido. No se envió nada."); return; } try { sessionStorage.setItem("vx-abrir-bolsa", directo ? "d:" + directo : "1"); } catch {} setBolsaAbierta(false); setDirecto(null); setAuth({ modo: "crear", motivo: "Para comprar, crea tu cuenta o ingresa. Tu carrito sigue guardado." }); }}
-          onEnviado={(pedido) => { if (directo) setBolsa(bolsa.filter((x) => x !== directo)); else setBolsa([]); setBolsaAbierta(false); setDirecto(null); const ped = String(pedido).split(","); setDestacar(ped[0]); setVista("pedidos"); window.scrollTo(0, 0); toast(ped.length > 1 ? `Se crearon 2 pedidos: ${ped.join(" y ")}. Paga cada uno con su QR y sube su comprobante.` : `Pedido ${ped[0]} creado. Ahora paga con el QR y sube tu comprobante.`); cargar(); }}
+          onEnviado={(pedido) => { if (directo) setBolsa(bolsa.filter((x) => x !== directo)); else setBolsa([]); setBolsaAbierta(false); setDirecto(null); setDetalle(null); const ped = String(pedido).split(","); setDestacar(ped[0]); setVista("pedidos"); window.scrollTo(0, 0); toast(ped.length > 1 ? `Se crearon 2 pedidos: ${ped.join(" y ")}. Paga cada uno con su QR y sube su comprobante.` : `Pedido ${ped[0]} creado. Ahora paga con el QR y sube tu comprobante.`); cargar(); }}
           onError={async (msg) => { toast(msg, "err"); await cargar(); }}
         />
       )}

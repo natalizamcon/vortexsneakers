@@ -1,10 +1,10 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import {
   LayoutDashboard, Package, Truck, Users, ShoppingBag, Wallet, BarChart3, Shield, Settings, Search, Plus, Menu, Bell,
-  LogOut, Clock, CheckCircle2, AlertTriangle, History, Layers, CalendarDays, MoreHorizontal, KeyRound, WifiOff, Eye, QrCode, Cpu,
+  LogOut, Clock, CheckCircle2, AlertTriangle, History, Layers, CalendarDays, MoreHorizontal, KeyRound, WifiOff, Eye, QrCode, Cpu, ListOrdered,
 } from "lucide-react";
 import { supabase, configurado, mensajeError } from "./lib/supabase";
-import { iniciarAtras, fijarAvisoSalir, cambiarUrl, useAtras, usePaginaAtras } from "./lib/atras";
+import { iniciarAtras, fijarAvisoSalir, cambiarUrl, useAtras, usePaginaAtras, registrarPasos, alturaActual } from "./lib/atras";
 import { limpiarArchivosPendientes, cargarTodo, crearAcciones, DB_VACIA } from "./lib/data";
 import { computeMetrics, agendaEvents, reminderState, TIPOS_EVENTO, TODAY, fechaLarga, tick, ACCESO, permisos, ROLES } from "./lib/utils";
 import { Logo, Btn } from "./components/ui";
@@ -18,6 +18,7 @@ import { Inventory, ProductDrawer, ProductModal, DeleteProductsModal, SocialImag
 import { ReserveModal, SellModal, PayModal, VoidModal, Reservations, Sales, Orders, OrderDetail, EditSaleModal } from "./pages/Sales";
 import { Lots, LotModal, ProviderModal } from "./pages/Lots";
 import { Proveedor, TecModal } from "./pages/Proveedor";
+import { OrdenTienda } from "./pages/Orden";
 import { Clients, ClientModal, ClientDetail } from "./pages/Clients";
 import { Finance, ExpenseModal, IncomeModal } from "./pages/Finance";
 import { Reports } from "./pages/Reports";
@@ -26,13 +27,13 @@ import { Activity, ConfigPage, SearchModal, UsersPage, UserModal, MyPasswordModa
 
 const NAV: any[] = [
   { group: "General", items: [["dashboard", "Dashboard", LayoutDashboard], ["agenda", "Agenda", CalendarDays]] },
-  { group: "Operación", items: [["inventario", "Inventario", Package], ["lotes", "Compras y lotes", Layers], ["proveedor", "Proveedor", Cpu], ["reservas", "Reservas", Clock], ["ventas", "Ventas", ShoppingBag], ["pedidos", "Pedidos y entregas", Truck], ["clientes", "Clientes", Users]] },
+  { group: "Operación", items: [["inventario", "Inventario", Package], ["lotes", "Compras y lotes", Layers], ["proveedor", "Proveedor", Cpu], ["orden", "Orden de la tienda", ListOrdered], ["reservas", "Reservas", Clock], ["ventas", "Ventas", ShoppingBag], ["pedidos", "Pedidos y entregas", Truck], ["clientes", "Clientes", Users]] },
   { group: "Finanzas", items: [["finanzas", "Finanzas", Wallet], ["reportes", "Reportes", BarChart3]] },
   { group: "Administración", items: [["usuarios", "Usuarios y permisos", Shield], ["actividad", "Actividad", History], ["config", "Configuración", Settings]] },
 ];
-const RUTAS = { dashboard: "/", agenda: "/agenda", inventario: "/inventario", lotes: "/compras", proveedor: "/proveedor", reservas: "/reservas", ventas: "/ventas", pedidos: "/pedidos", clientes: "/clientes", finanzas: "/finanzas", reportes: "/reportes", usuarios: "/usuarios", actividad: "/actividad", config: "/configuracion" };
+const RUTAS = { dashboard: "/", agenda: "/agenda", inventario: "/inventario", lotes: "/compras", proveedor: "/proveedor", orden: "/orden", reservas: "/reservas", ventas: "/ventas", pedidos: "/pedidos", clientes: "/clientes", finanzas: "/finanzas", reportes: "/reportes", usuarios: "/usuarios", actividad: "/actividad", config: "/configuracion" };
 const PAGINA_DE_RUTA = Object.fromEntries(Object.entries(RUTAS).map(([k, v]) => [v, k]));
-const PAGINAS = { agenda: Agenda, dashboard: Dashboard, inventario: Inventory, lotes: Lots, proveedor: Proveedor, reservas: Reservations, ventas: Sales, pedidos: Orders, clientes: Clients, finanzas: Finance, reportes: Reports, usuarios: UsersPage, actividad: Activity, config: ConfigPage };
+const PAGINAS = { agenda: Agenda, dashboard: Dashboard, inventario: Inventory, lotes: Lots, proveedor: Proveedor, orden: OrdenTienda, reservas: Reservations, ventas: Sales, pedidos: Orders, clientes: Clients, finanzas: Finance, reportes: Reports, usuarios: UsersPage, actividad: Activity, config: ConfigPage };
 
 export default function App() {
   if (!configurado) return <SinConfigurar />;
@@ -196,24 +197,29 @@ function Sistema({ perfil }) {
   }, []);
 
   // Botón "atrás" del celular: cierra lo que esté abierto o vuelve a la página anterior (no sale de la app)
-  const paginasVisitadas = useRef([]);
+  const paginasVisitadas = useRef([]); // [{ ruta, y }] con la altura donde estaba
+  const rutaInicio = RUTAS[inicio] || "/";
+  const irAAltura = (y) => requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, y)));
+  const alturaVista = useRef(0);
+  const verComoCliente = () => { alturaVista.current = alturaActual(); setVistaCliente(true); window.scrollTo(0, 0); };
+  const salirVista = () => { setVistaCliente(false); irAAltura(alturaVista.current); };
+  useEffect(() => { if (vistaCliente) registrarPasos(); }, [vistaCliente]);
   useEffect(() => { fijarAvisoSalir((t) => toast(t)); }, [toast, vistaCliente]);
   useAtras(navOpen, () => setNavOpen(false));
   useAtras(bellOpen, () => setBellOpen(false));
   useAtras(drawer, () => setDrawer(null));
   usePaginaAtras(() => {
-    if (vistaCliente) { setVistaCliente(false); return true; }
+    if (vistaCliente) { salirVista(); return true; }
     const anterior = paginasVisitadas.current.pop();
-    const inicioRuta = RUTAS[inicio] || "/";
-    const destino = anterior || (path !== inicioRuta ? inicioRuta : null);
+    const destino = anterior || (path !== rutaInicio ? { ruta: rutaInicio, y: 0 } : null);
     if (!destino) return false;
-    cambiarUrl(destino); setPath(destino); window.scrollTo(0, 0);
+    cambiarUrl(destino.ruta); setPath(destino.ruta); irAAltura(destino.y);
     return true;
-  });
+  }, () => (vistaCliente ? 1 : 0) + (paginasVisitadas.current.length || (path !== rutaInicio ? 1 : 0)));
 
   const go = (key) => {
     const ruta = RUTAS[key] || "/";
-    if (ruta !== path) { paginasVisitadas.current = [...paginasVisitadas.current.filter((r) => r !== path), path].slice(-15); cambiarUrl(ruta); }
+    if (ruta !== path) { paginasVisitadas.current = [...paginasVisitadas.current, { ruta: path, y: alturaActual() }].slice(-20); registrarPasos(); cambiarUrl(ruta); }
     setPath(ruta);
     setNavOpen(false);
     window.scrollTo(0, 0);
@@ -251,7 +257,7 @@ function Sistema({ perfil }) {
   if (errorCarga) return <SinAcceso email={perfil.email} motivo={errorCarga} />;
   if (!cargado) return <Cargando texto="Cargando el negocio…" />;
   // "Ver como cliente": muestra la tienda tal cual la ve el público, sin cerrar la sesión
-  if (vistaCliente) return <Tienda vistaPrevia cuenta={null} onCuentaCambio={() => {}} onSalirVista={() => { setVistaCliente(false); window.scrollTo(0, 0); }} />;
+  if (vistaCliente) return <Tienda vistaPrevia cuenta={null} onCuentaCambio={() => {}} onSalirVista={salirVista} />;
 
   const ctx = { db, m, me, actions, setModal, setDrawer, go, userName, client, prod, toast, can, rol };
   const badges = { agenda: alerts.length, reservas: db.reservations.filter((r) => r.estado === "Activa").length + db.comprobantes.filter((c) => c.estado === "En revisión").length, pedidos: db.sales.filter((s) => s.estado === "Activa" && s.pedido !== "Entregado").length };
@@ -284,7 +290,7 @@ function Sistema({ perfil }) {
           <div className="w-9 h-9 rounded-full vx-grad text-white grid place-items-center text-xs font-bold shrink-0">{iniciales}</div>
           <div className="min-w-0"><div className="text-sm font-medium truncate">{perfil.nombre}</div><div className="text-xs text-slate-500 truncate">{ROLES[rol]}</div></div>
         </div>
-        <button onClick={() => { setNavOpen(false); setVistaCliente(true); window.scrollTo(0, 0); }} className="w-full flex items-center gap-2 text-sm font-medium text-purple-700 hover:bg-purple-50 rounded-md px-2 py-1.5"><Eye size={15} /> Ver como cliente</button>
+        <button onClick={() => { setNavOpen(false); verComoCliente(); }} className="w-full flex items-center gap-2 text-sm font-medium text-purple-700 hover:bg-purple-50 rounded-md px-2 py-1.5"><Eye size={15} /> Ver como cliente</button>
         {can.inv && <button onClick={() => { setNavOpen(false); setModal({ type: "qrManager" }); }} className="w-full flex items-center gap-2 text-sm text-slate-600 hover:bg-slate-50 rounded-md px-2 py-1.5"><QrCode size={15} /> QR de pago</button>}
         <button onClick={() => { setNavOpen(false); setModal({ type: "myPassword" }); }} className="w-full flex items-center gap-2 text-sm text-slate-600 hover:bg-slate-50 rounded-md px-2 py-1.5"><KeyRound size={15} /> Cambiar mi contraseña</button>
         <div className="px-2 pt-1 text-[11px] text-slate-400">Versión {VERSION}</div>
@@ -348,7 +354,7 @@ function Sistema({ perfil }) {
               <div className="hidden lg:flex items-center gap-2 pl-2 border-l border-slate-200">
                 <div className="w-8 h-8 rounded-full vx-grad text-white grid place-items-center text-xs font-bold">{iniciales}</div>
                 <div className="leading-tight"><div className="text-sm font-medium">{perfil.nombre}</div><div className="text-xs text-slate-500">{ROLES[rol]}</div></div>
-                <button onClick={() => { setVistaCliente(true); window.scrollTo(0, 0); }} className="p-2 rounded-md text-slate-400 hover:bg-slate-100" aria-label="Ver como cliente" title="Ver la tienda como la ve un cliente"><Eye size={16} /></button>
+                <button onClick={verComoCliente} className="p-2 rounded-md text-slate-400 hover:bg-slate-100" aria-label="Ver como cliente" title="Ver la tienda como la ve un cliente"><Eye size={16} /></button>
                 <button onClick={() => supabase.auth.signOut()} className="p-2 rounded-md text-slate-400 hover:bg-slate-100" aria-label="Cerrar sesión" title="Cerrar sesión"><LogOut size={16} /></button>
               </div>
             </div>
