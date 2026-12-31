@@ -1,5 +1,5 @@
-// Primera foto de cada producto en la tienda: logo VORTEX y, si la foto tiene fondo blanco,
-// un fondo suave y difuminado con los colores de la marca. No cambia el archivo de la foto: solo cómo se ve.
+// Fotos de la tienda: la primera lleva el logo VORTEX, y todas las que tienen fondo blanco
+// llevan logo y un fondo suave y difuminado con los colores de la marca. No cambia el archivo de la foto: solo cómo se ve.
 import { useState } from "react";
 import { Isotipo } from "./ui";
 
@@ -24,17 +24,17 @@ function fondoBlanco(img: HTMLImageElement): boolean {
   } catch { return false; }
 }
 
-export function FotoMarca({ url, alt = "", fit = "cover", alto = false }: { url: string; alt?: string; fit?: string; alto?: boolean }) {
+export function FotoMarca({ url, alt = "", fit = "cover", alto = false, primera = true, mini = false }: { url: string; alt?: string; fit?: string; alto?: boolean; primera?: boolean; mini?: boolean }) {
   const [blanco, setBlanco] = useState(vistas.get(url) || false);
   const [cors, setCors] = useState(true); // si la foto no se deja revisar, se muestra igual, solo con el logo
   return (
     <span className="relative block w-full h-full overflow-hidden" style={{ isolation: "isolate", background: blanco ? FONDO : undefined }} data-fondo={blanco ? "marca" : "original"}>
-      <img key={String(cors)} src={url} alt={alt} draggable={false} decoding="async" {...(cors ? { crossOrigin: "anonymous" as const } : {})}
+      <img key={String(cors)} src={url} alt={alt} draggable={false} decoding="async" loading={primera ? "eager" : "lazy"} {...(cors ? { crossOrigin: "anonymous" as const } : {})}
         onLoad={(e) => { if (!cors) return; if (!vistas.has(url)) vistas.set(url, fondoBlanco(e.currentTarget)); setBlanco(!!vistas.get(url)); }}
         onError={() => cors && setCors(false)}
         style={blanco ? { mixBlendMode: "multiply" } : undefined}
         className={`w-full h-full ${blanco || fit === "contain" ? "object-contain" : "object-cover"} pointer-events-none select-none`} />
-      <LogoFoto alto={alto} />
+      {!mini && (primera || blanco) && <LogoFoto alto={alto} />}
     </span>
   );
 }

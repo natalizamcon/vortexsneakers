@@ -92,6 +92,7 @@ export function Proveedor({ db, actions, toast, setModal }) {
 
   const porReemplazar = leido ? filas.filter((f) => f.id && f.estado !== "falta" && f.nFotos > 0 && f.nFotos < FOTOS_MINIMO) : [];
   const pocasFotos = db.tec.filter((p) => p.fotos < FOTOS_MINIMO);
+  const actualizarInfo = () => run(async () => { setResumen(null); const r = await actions.actualizarInfo(db.tec, setEstado); setResumen({ ...r, soloInfo: true }); });
   const completar = () => run(async () => { setResumen(null); const r = await actions.completarFotos(pocasFotos, setEstado); setResumen({ ...r, soloFotos: true }); });
 
   const abrir = (fs) => run(async () => {
@@ -164,6 +165,12 @@ export function Proveedor({ db, actions, toast, setModal }) {
             <span><b>Reemplazar las fotos de {porReemplazar.length === 1 ? "1 producto que tiene" : `${porReemplazar.length} productos que tienen`} menos de {FOTOS_MINIMO}.</b> Se suben completas (las de tu lista más las de Digicorp) y se quitan las viejas. Los que ya tienen {FOTOS_MINIMO} o más no se tocan.</span>
           </label>
         )}
+        {db.tec.length > 0 && !archivo && (
+          <div className="rounded-xl bg-purple-50 p-3 text-sm text-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <span className="flex-1 min-w-52"><b>Características completas.</b> Trae de Digicorp la información detallada de tus {db.tec.length} productos. Tu descripción se queda arriba.</span>
+            <Btn variant="outline" className="h-11" disabled={busy} onClick={actualizarInfo}>{busy ? <Spinner /> : <RotateCcw size={16} />} Actualizar información</Btn>
+          </div>
+        )}
         {pocasFotos.length > 0 && !archivo && (
           <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2">
             <span className="flex-1 min-w-52"><b>{pocasFotos.length === 1 ? "1 producto tiene" : `${pocasFotos.length} productos tienen`} menos de {FOTOS_MINIMO} fotos.</b> Se buscan las que faltan en Digicorp, sin tocar las que ya hay.</span>
@@ -225,7 +232,7 @@ function FotosFila({ p, actions, buscar, abrirFicha, ocupado }) {
         {subiendo ? <Spinner /> : <Images size={14} />} {subiendo ? "Subiendo…" : "+ Fotos"}
         <input type="file" accept="image/*" multiple className="sr-only" aria-label={`Subir fotos de ${p.marca}`} disabled={subiendo || ocupado} onChange={(e) => { const fs = Array.from(e.target.files || []); e.target.value = ""; subir(fs); }} />
       </label>
-      {pocas && <button type="button" disabled={subiendo || ocupado} onClick={() => buscar(p)} className="h-9 inline-flex items-center gap-1 rounded-md bg-purple-50 text-purple-700 px-2.5 text-xs font-bold disabled:opacity-50" aria-label={`Buscar ${p.marca} en Digicorp`}><Search size={13} /> Buscar en Digicorp</button>}
+      <button type="button" disabled={subiendo || ocupado} onClick={() => buscar(p)} className="h-9 inline-flex items-center gap-1 rounded-md bg-purple-50 text-purple-700 px-2.5 text-xs font-bold disabled:opacity-50" aria-label={`Buscar ${p.marca} en Digicorp`}><Search size={13} /> Buscar en Digicorp</button>
       {pocas && <span className="text-[11px] font-semibold text-amber-800">{p.fotos ? `Tiene ${p.fotos}` : "Sin fotos"} · mínimo {FOTOS_MINIMO}</span>}
     </div>
   );
@@ -249,7 +256,7 @@ function BuscarModal({ p, actions, toast, onClose }) {
   return (
     <Modal wide title={`Buscar en Digicorp · ${p.codigo}`} onClose={() => { if (!busy) onClose(); }} footer={<Btn variant="ghost" disabled={busy} onClick={onClose}>Cerrar</Btn>}>
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (q.trim()) buscar(q); }}><Input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Nombre o modelo" /><Btn type="submit" disabled={busy || !q.trim()}><Search size={15} /> Buscar</Btn></form>
-      <p className="text-xs text-slate-500">Toca el que sea igual al tuyo: se corrige el código y se traen sus fotos. Si no aparece, prueba solo con la marca y el modelo (ej.: Havit M9078).</p>
+      <p className="text-xs text-slate-500">Toca el que sea igual al tuyo: se corrige el código y se traen sus fotos y características. Si no aparece, prueba solo con la marca y el modelo (ej.: Havit M9078).</p>
       {estado && <p className="text-sm text-slate-600 flex items-center gap-2" aria-live="polite"><Spinner /> {estado}</p>}
       {res === null && <Note tone="rose">No se pudo buscar en Digicorp. Intenta otra vez.</Note>}
       {res && !res.length && <Note>No se encontró nada con ese nombre.</Note>}
@@ -341,7 +348,7 @@ function Resumen({ r, onCerrar, onFotos }) {
   return (
     <div className="rounded-xl bg-cyan-50 border border-cyan-200 p-3 text-sm text-cyan-900 space-y-2">
       <div className="flex items-start gap-2"><CheckCircle2 size={17} className="shrink-0 mt-0.5" />
-        {r.soloFotos ? <span className="flex-1"><b>{r.copiadas ? `Listo: ${r.copiadas} foto${r.copiadas === 1 ? "" : "s"} nueva${r.copiadas === 1 ? "" : "s"}.` : "No se encontraron fotos nuevas."}</b></span> : <span className="flex-1"><b>Listo: {r.visibles} producto{r.visibles === 1 ? "" : "s"} {r.link ? "por link" : `visible${r.visibles === 1 ? "" : "s"}`} en la tienda.</b> {r.nuevos > 0 && `${r.nuevos} nuevo${r.nuevos === 1 ? "" : "s"}. `}{r.agotados > 0 && `${r.agotados} agotado${r.agotados === 1 ? "" : "s"} (ocultos). `}{r.reemplazados > 0 && `${r.reemplazados} con fotos reemplazadas. `}{r.copiadas > 0 && `${r.copiadas} foto${r.copiadas === 1 ? "" : "s"} copiada${r.copiadas === 1 ? "" : "s"}. `}Ganancia si vendes 1 de cada uno: {bs0(r.ganancia)}.</span>}
+        {r.soloInfo ? <span className="flex-1"><b>Listo: {r.info.actualizados} producto{r.info.actualizados === 1 ? "" : "s"} con características completas.</b> {r.copiadas > 0 && `${r.copiadas} foto${r.copiadas === 1 ? "" : "s"} nueva${r.copiadas === 1 ? "" : "s"}. `}{r.info.errores > 0 && `${r.info.errores} no se pudieron guardar: intenta otra vez.`}</span> : r.soloFotos ? <span className="flex-1"><b>{r.copiadas ? `Listo: ${r.copiadas} foto${r.copiadas === 1 ? "" : "s"} nueva${r.copiadas === 1 ? "" : "s"}.` : "No se encontraron fotos nuevas."}</b></span> : <span className="flex-1"><b>Listo: {r.visibles} producto{r.visibles === 1 ? "" : "s"} {r.link ? "por link" : `visible${r.visibles === 1 ? "" : "s"}`} en la tienda.</b> {r.nuevos > 0 && `${r.nuevos} nuevo${r.nuevos === 1 ? "" : "s"}. `}{r.agotados > 0 && `${r.agotados} agotado${r.agotados === 1 ? "" : "s"} (ocultos). `}{r.reemplazados > 0 && `${r.reemplazados} con fotos reemplazadas. `}{r.copiadas > 0 && `${r.copiadas} foto${r.copiadas === 1 ? "" : "s"} copiada${r.copiadas === 1 ? "" : "s"}. `}Ganancia si vendes 1 de cada uno: {bs0(r.ganancia)}.</span>}
         <button onClick={onCerrar} aria-label="Cerrar aviso"><X size={16} /></button></div>
       {r.fallidas.length > 0 && (
         <div className="rounded-lg bg-white border border-amber-300 p-2.5 text-amber-900">
@@ -349,6 +356,12 @@ function Resumen({ r, onCerrar, onFotos }) {
           <ul className="mt-1.5 max-h-48 overflow-y-auto space-y-1 text-xs">{r.fallidas.map((x, i) => <li key={i}><b>{x.codigo}</b> {x.nombre}: {x.motivo}. <a href={x.url} target="_blank" rel="noreferrer" className="underline font-semibold">Abrir foto</a></li>)}</ul>
           <p className="text-xs mt-2">Ábrelas, guárdalas con el código como nombre (ej.: <b>{r.fallidas[0].codigo}.jpg</b>) y súbelas todas juntas.</p>
           <Btn size="sm" variant="outline" className="mt-2" onClick={onFotos}><Images size={14} /> Subir fotos en grupo</Btn>
+        </div>
+      )}
+      {(r.info?.noEncontrados.length > 0 || r.info?.sinInfo.length > 0) && (
+        <div className="rounded-lg bg-white border border-amber-300 p-2.5 text-amber-900 text-xs space-y-1.5 max-h-56 overflow-y-auto">
+          {r.info.noEncontrados.length > 0 && <p><b>El código no existe en Digicorp ({r.info.noEncontrados.length}):</b> {r.info.noEncontrados.map((x) => `${x.nombre} (${x.codigo})`).join(", ")}. Abajo, en cada uno, toca <b>Buscar en Digicorp</b> y elige el correcto.</p>}
+          {r.info.sinInfo.length > 0 && <p><b>Digicorp no publicó características ({r.info.sinInfo.length}):</b> {r.info.sinInfo.map((x) => x.nombre).join(", ")}.</p>}
         </div>
       )}
       {r.pocas?.length > 0 && (
@@ -520,7 +533,7 @@ export function TecModal({ db, id, actions, onClose }) {
         </div>
       </div>
       <Field label="Nombre"><Input value={t.nombre} maxLength={160} onChange={set("nombre")} /></Field>
-      <Field label="Descripción"><textarea className={inputCls} rows={3} maxLength={2000} value={t.descripcion} onChange={set("descripcion")} /></Field>
+      <Field label="Descripción"><textarea className={inputCls} rows={6} maxLength={10000} value={t.descripcion} onChange={set("descripcion")} /></Field>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         <Field label="Código del proveedor"><Input value={t.codigo} onChange={set("codigo")} /></Field>
         <Field label="Subcategoría"><Select value={t.subcategoria} onChange={set("subcategoria")} options={[{ value: "", label: "— Elige —" }, ...[...new Set([...db.config.tecSubcategorias, p.subcategoria].filter(Boolean))].map((s) => ({ value: s, label: s }))] as any} /></Field>

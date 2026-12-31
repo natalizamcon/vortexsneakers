@@ -20,6 +20,13 @@
   status = 200
   force = true
 
+# Imágenes que Digicorp pone dentro de las características de un producto
+[[redirects]]
+  from = "/digicorp-imagen/*"
+  to = "https://assets.digicorp.com.bo/product_assets/:splat"
+  status = 200
+  force = true
+
 # Para que al recargar cualquier página (por ejemplo /ventas) no salga error 404
 [[redirects]]
   from = "/*"

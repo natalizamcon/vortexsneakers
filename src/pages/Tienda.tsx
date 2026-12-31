@@ -329,7 +329,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
                     <button className="text-left px-2.5 sm:px-3 pt-2 flex-1 min-w-0" onClick={() => setDetalle(p.id)}>
                       <div className="vx-d vx-num text-base sm:text-lg font-bold text-slate-900 leading-tight">{bs0(p.precio)}</div>
                       <div className={`text-sm font-medium text-slate-800 ${p.esTec ? "line-clamp-2 leading-snug" : "truncate"}`}>{p.marca} {p.modelo}</div>
-                      {p.esTec ? <div className="mt-0.5 text-[11px] text-slate-500 truncate">{p.codigo}{p.descripcion ? ` · ${p.descripcion}` : ""}</div> : <div className="mt-1 flex flex-wrap gap-1">
+                      {p.esTec ? <div className="mt-0.5 text-[11px] text-slate-500 truncate">{p.codigo}{p.descripcion ? ` · ${p.descripcion.split("\n")[0]}` : ""}</div> : <div className="mt-1 flex flex-wrap gap-1">
                         <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">Talla {String(p.talla).replace(".", ",")}</span>
                         {p.cm ? <span className="rounded-md bg-cyan-50 px-1.5 py-0.5 text-[11px] font-semibold text-cyan-800">{fcm(p.cm)}</span> : null}
                       </div>}
@@ -411,7 +411,7 @@ function FotoFija({ fotos, i, setI, alt, onTap, vacio }) {
   return (
     <div className="relative aspect-square rounded-xl overflow-hidden vx-photo select-none" style={{ touchAction: "pan-y" }} onTouchStart={inicio} onTouchEnd={fin}>
       <button type="button" onClick={onTap} className="absolute inset-0 w-full h-full" aria-label={`Ampliar foto ${actual + 1} de ${n} de ${alt}`}>
-        {actual === 0 ? <FotoMarca key={fotos[0].url} url={fotos[0].url} alt={alt} fit="contain" /> : <img key={fotos[actual].url} src={fotos[actual].url} alt={alt} draggable={false} className="w-full h-full object-contain pointer-events-none" />}
+        <FotoMarca key={fotos[actual].url} url={fotos[actual].url} alt={alt} fit="contain" primera={actual === 0} />
       </button>
       <span className="absolute top-2 right-2 pointer-events-none flex items-center gap-1 text-xs font-semibold bg-white text-slate-800 rounded-md px-2 py-1 shadow"><ZoomIn size={13} /> Toca para ampliar</span>
       {n > 1 && (
@@ -421,6 +421,24 @@ function FotoFija({ fotos, i, setI, alt, onTap, vacio }) {
           <span className="absolute bottom-2 left-1/2 -translate-x-1/2 pointer-events-none rounded-full bg-slate-900/70 text-white text-xs font-semibold px-2.5 py-0.5">{actual + 1} / {n}</span>
         </>
       )}
+    </div>
+  );
+}
+
+/** Descripción: corta a la vista; las características completas se abren con "Ver características" */
+function Descripcion({ texto }) {
+  const [abierta, setAbierta] = useState(false);
+  const k = texto.search(/(^|\n)Características\n/);
+  const corta = (k < 0 ? texto : texto.slice(0, k)).trim(), car = k < 0 ? "" : texto.slice(k).trim().replace(/^Características\n/, "");
+  const lineas = car.split("\n").map((l) => l.trim()).filter(Boolean);
+  return (
+    <div className="text-sm text-slate-600 leading-relaxed space-y-3">
+      {corta && <p className="whitespace-pre-line">{corta}</p>}
+      {car && <button type="button" aria-expanded={abierta} onClick={() => setAbierta(!abierta)} className="w-full flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2.5 font-semibold text-slate-900">{abierta ? "Ocultar características" : "Ver características"} <ChevronRight size={16} className={`transition-transform ${abierta ? "-rotate-90" : "rotate-90"}`} /></button>}
+      {car && abierta && <div className="space-y-1.5">
+        {lineas.map((l, i) => l.startsWith("• ") ? <div key={i} className="flex gap-2"><span className="text-purple-700" aria-hidden="true">•</span><span className="min-w-0 break-words">{l.slice(2)}</span></div>
+          : l.length < 90 && lineas[i + 1]?.startsWith("• ") ? <h4 key={i} className="font-bold text-slate-900 pt-2">{l}</h4> : <p key={i} className="break-words">{l}</p>)}
+      </div>}
     </div>
   );
 }
@@ -438,7 +456,7 @@ function DetallePar({ p, entregas, enBolsa, onAlternar, onComprar, onFotos, onCl
               {p.videos.map((v) => <VideoThumb key={v.id} v={v} onClick={() => setVideo(v)} className="w-20 h-14 shrink-0 rounded-lg" />)}
               {p.photos.length > 1 && p.photos.map((f, n) => (
                 <button key={f.id} onClick={() => setI(n)} className={`w-16 h-14 shrink-0 rounded-lg overflow-hidden border-2 ${n === i ? "border-purple-700" : "border-transparent"}`} aria-label={`Foto ${n + 1}`}>
-                  <img src={f.url} alt="" className="w-full h-full object-cover" />
+                  <FotoMarca url={f.url} mini primera={n === 0} />
                 </button>
               ))}
             </div>
@@ -462,7 +480,7 @@ function DetallePar({ p, entregas, enBolsa, onAlternar, onComprar, onFotos, onCl
               <div key={k}><dt className="text-xs text-slate-500">{k}</dt><dd className="font-semibold text-slate-900">{v}</dd></div>
             ))}
           </dl>}
-          {p.descripcion && <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">{p.descripcion}</p>}
+          {p.descripcion && <Descripcion texto={p.descripcion} />}
           <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600 space-y-1.5">
             <div className="text-xs font-semibold text-slate-800">Cómo lo recibes</div>
             {entregas.map(({ k, titulo, icon: I }) => <div key={k} className="flex gap-2"><I size={14} className="shrink-0 text-purple-700" /> {titulo}</div>)}

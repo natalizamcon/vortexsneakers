@@ -2,7 +2,7 @@
 // Las acciones llaman a las operaciones seguras de la base de datos.
 import { supabase, fotoUrl, mensajeError, comprimirImagen, BUCKET, BUCKET_COMPROBANTES } from "./supabase";
 import { prepararVideo, MAX_MB } from "../components/videos";
-import { leerLink, huella, mismaFoto, FOTOS_MINIMO, FOTOS_MAXIMO } from "./proveedor";
+import { leerLink, conCaracteristicas, huella, mismaFoto, FOTOS_MINIMO, FOTOS_MAXIMO } from "./proveedor";
 import { ROLES, colorHex, isoLocal, addDays, TODAY, bs, fdate } from "./utils";
 
 const num = (v) => Number(v) || 0;
@@ -214,6 +214,38 @@ export function crearAcciones({ db, me, recargar, toast }) {
       }
     }));
     return r;
+  }
+
+  // La función de la base guarda hasta 2000 letras: si la descripción es más larga, se guarda completa aparte
+  async function descripcionLarga(id, texto) {
+    if (String(texto || "").trim().length <= 2000) return null;
+    return (await supabase.from("productos").update({ descripcion: String(texto).trim().slice(0, 10000) }).eq("id", id)).error;
+  }
+  // Trae las características de Digicorp y las pone debajo de la descripción de cada producto
+  async function traerCaracteristicas(prods, onEstado) {
+    const r = { actualizados: 0, sinInfo: [], noEncontrados: [], errores: 0 };
+    const cola = [...prods], conImagenes = [];
+    let vistos = 0;
+    await Promise.all([0, 1, 2].map(async () => {
+      while (cola.length) {
+        const p = cola.shift();
+        onEstado(`Leyendo características: ${++vistos} de ${prods.length} productos.`);
+        const f = await leerLink(p.codigo);
+        if (!f.ok) { r.noEncontrados.push(p); continue; }
+        if (f.conImagenes) conImagenes.push({ ...p, todas: true });
+        if (!f.caracteristicas) { if (!f.conImagenes) r.sinInfo.push(p); continue; }
+        const { data, error } = await supabase.from("productos").select("*").eq("id", p.id);
+        const actual = data?.[0];
+        if (error || !actual) { r.errores++; continue; }
+        const nueva = conCaracteristicas(actual.descripcion || f.descripcion, f.caracteristicas);
+        if (nueva !== actual.descripcion) {
+          const g = await supabase.from("productos").update({ descripcion: nueva }).eq("id", p.id);
+          if (g.error) { r.errores++; continue; }
+        }
+        r.actualizados++;
+      }
+    }));
+    return { ...r, conImagenes };
   }
 
   // Sube videos: los reduce si pesan mucho, guarda una portada y los registra en el par
@@ -432,9 +464,11 @@ export function crearAcciones({ db, me, recargar, toast }) {
       // Si la lista trajo pocas fotos, se completan con las de Digicorp (solo en los que recién entran o no tenían ninguna)
       const mas = filas.filter((f) => data.ids[f.clave] && !f.fotosListas && (!f.id || f.porLink || f.reemplazarFotos || (!f.nFotos && f.fotos.length)));
       const c = mas.length ? await completarDesdeDigicorp(mas.map((f) => ({ id: data.ids[f.clave], codigo: f.codigo, nombre: f.nombre, reemplazar: f.reemplazarFotos, fotos: f.fotos })), onEstado) : { copiadas: 0, reemplazados: 0, fallidas: [], pocas: [] };
+      const nuevos = filas.filter((f) => data.ids[f.clave] && (!f.id || f.porLink || f.reemplazarFotos));
+      const car = nuevos.length ? await traerCaracteristicas(nuevos.map((f) => ({ id: data.ids[f.clave], codigo: f.codigo, nombre: f.nombre })), onEstado) : null;
       onEstado("");
       await recargar();
-      return { ...data, copiadas: copiadas + c.copiadas, reemplazados: c.reemplazados, fallidas: [...fallidas, ...c.fallidas], pocas: c.pocas };
+      return { ...data, info: car, copiadas: copiadas + c.copiadas, reemplazados: c.reemplazados, fallidas: [...fallidas, ...c.fallidas], pocas: c.pocas };
     },
     /** Botón "Completar fotos": productos de tecnología con menos de 4 fotos */
     async completarFotos(productos, onEstado = (_t: string) => {}) {
@@ -444,20 +478,43 @@ export function crearAcciones({ db, me, recargar, toast }) {
       await recargar();
       return r;
     },
+    /** Botón "Actualizar información": características (y fotos que falten) de todos los productos que ya tienes */
+    async actualizarInfo(productos, onEstado = (_t: string) => {}) {
+      const lista = productos.map((p) => ({ id: p.id, codigo: p.provCodigo, nombre: p.marca }));
+      const info = await traerCaracteristicas(lista, onEstado);
+      const ids = new Set(info.conImagenes.map((p) => p.id));
+      const malos = new Set(info.noEncontrados.map((p) => p.id));
+      const pocas = new Set(productos.filter((p) => p.fotos < FOTOS_MINIMO).map((p) => p.id));
+      const f = await completarDesdeDigicorp(lista.filter((p) => !malos.has(p.id) && (ids.has(p.id) || pocas.has(p.id))).map((p) => ({ ...p, todas: ids.has(p.id) })), onEstado);
+      onEstado("");
+      if (info.actualizados) auditar("Actualizó información desde Digicorp", "Tecnología", `${info.actualizados} producto(s)`);
+      await recargar();
+      return { ...f, info };
+    },
     /** Eligieron el producto en el buscador de Digicorp: corrige el código (si nadie más lo tiene) y trae sus fotos */
     async usarDeDigicorp(p, codigo, onEstado = (_t: string) => {}) {
       const otro = db.tec.find((x) => x.id !== p.id && x.provCodigo.toUpperCase() === codigo.toUpperCase());
       if (!otro && p.provCodigo.toUpperCase() !== codigo.toUpperCase()) {
         const { error } = await supabase.rpc("tec_guardar", { p_id: p.id, p: { codigo, nombre: p.marca, descripcion: p.descripcion, subcategoria: p.subcategoria, costo: String(p.provPrecio), margen: String(p.margen ?? ""), precio_fijo: String(p.precioFijo ?? ""), dias: String(p.diasEntrega ?? "") } });
         if (error) return fallo(error);
+        const largo = await descripcionLarga(p.id, p.descripcion);
+        if (largo) return fallo(largo);
       }
+      await traerCaracteristicas([{ id: p.id, codigo, nombre: p.marca }], onEstado);
       const r = await completarDesdeDigicorp([{ id: p.id, codigo, nombre: p.marca, todas: true }], onEstado);
       onEstado("");
       await recargar();
       return { ...r, otro };
     },
     async guardarTec(id, t) {
-      return rpc("tec_guardar", { p_id: id, p: { codigo: t.codigo, nombre: t.nombre, descripcion: t.descripcion, subcategoria: t.subcategoria, costo: String(t.costo), margen: String(t.margen ?? ""), precio_fijo: String(t.precioFijo ?? ""), dias: String(t.dias ?? ""), en_tienda: t.enTienda, agotado: t.agotado, aviso: t.aviso } }, (c) => `${c} actualizado.`);
+      const largo = String(t.descripcion || "").trim().length > 2000;
+      const ok = await rpc("tec_guardar", { p_id: id, p: { codigo: t.codigo, nombre: t.nombre, descripcion: t.descripcion, subcategoria: t.subcategoria, costo: String(t.costo), margen: String(t.margen ?? ""), precio_fijo: String(t.precioFijo ?? ""), dias: String(t.dias ?? ""), en_tienda: t.enTienda, agotado: t.agotado, aviso: t.aviso } }, largo ? undefined : (c) => `${c} actualizado.`);
+      if (!ok || !largo) return ok;
+      const error = await descripcionLarga(id, t.descripcion);
+      if (error) return fallo(error);
+      toast(`${ok} actualizado.`);
+      await recargar();
+      return ok;
     },
     async eliminarTec(p) {
       const { data, error } = await supabase.rpc("tec_eliminar", { p_id: p.id });

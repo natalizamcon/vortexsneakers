@@ -207,25 +207,61 @@ export function codigosDeLinks(texto: string): { codigos: string[]; malos: strin
 }
 
 /** Lee la ficha pública de Digicorp. No trae precio ni stock (solo se ven con cuenta). */
-export async function leerLink(codigo: string): Promise<{ ok: boolean; codigo: string; nombre: string; descripcion: string; fotos: string[] }> {
-  const nada = { ok: false, codigo, nombre: "", descripcion: "", fotos: [] as string[] };
+export type Ficha = { ok: boolean; codigo: string; nombre: string; descripcion: string; caracteristicas: string; fotos: string[]; conImagenes: boolean };
+const fichas = new Map<string, Ficha>(); // para no pedir dos veces la misma mientras la página está abierta
+export async function leerLink(codigo: string): Promise<Ficha> {
+  const nada: Ficha = { ok: false, codigo, nombre: "", descripcion: "", caracteristicas: "", fotos: [], conImagenes: false };
+  if (fichas.has(normCodigo(codigo))) return fichas.get(normCodigo(codigo));
   try {
     const control = new AbortController(), reloj = setTimeout(() => control.abort(), 15000);
     const r = await fetch(`/digicorp-producto/${encodeURIComponent(codigo)}`, { signal: control.signal }).finally(() => clearTimeout(reloj));
     if (!r.ok || r.status === 204) return nada;
-    return fichaDigicorp(await r.json(), codigo);
+    const f = fichaDigicorp(await r.json(), codigo);
+    if (f.ok) fichas.set(normCodigo(codigo), f);
+    return f;
   } catch { return nada; }
 }
 
-export function fichaDigicorp(d: any, codigo: string) {
+/** Pasa las características (vienen como página web) a texto simple: títulos, "• puntos" y "Dato: valor" en las tablas */
+export function textoCaracteristicas(html: string): string {
+  const doc = new DOMParser().parseFromString(String(html || "").replace(/src\s*=\s*("data:[^"]*"|'data:[^']*')/gi, ""), "text/html");
+  doc.querySelectorAll("script,style,button,svg,head").forEach((x) => x.remove());
+  const plano = (n) => String(n.textContent || "").replace(/[\s\u00a0]+/g, " ").trim();
+  const lineas: string[] = [];
+  let actual = "";
+  const cortar = () => { const l = actual.replace(/[\s\u00a0]+/g, " ").trim(); if (l && l !== "•") lineas.push(l); actual = ""; };
+  const andar = (n: any) => {
+    if (n.nodeType === 3) { actual += n.data; return; }
+    if (n.nodeType !== 1) return;
+    const tag = n.tagName;
+    if (tag === "BR") return cortar();
+    if (tag === "TR") { cortar(); const c = Array.from(n.children).map(plano).filter(Boolean); if (c.length) lineas.push("• " + (c.length === 2 ? `${c[0].replace(/:$/, "")}: ${c[1]}` : c.join(" · "))); return; }
+    if (tag === "LI") { cortar(); actual = "• "; n.childNodes.forEach((h) => { if (h.nodeType === 1 && /^(P|DIV)$/.test(h.tagName) && (actual === "• " || !actual.trim())) h.childNodes.forEach(andar); else andar(h); }); return cortar(); }
+    const bloque = /^(P|DIV|H[1-6]|UL|OL|TABLE|SECTION|ARTICLE|HR|BLOCKQUOTE)$/.test(tag);
+    if (/^H[1-6]$/.test(tag)) { cortar(); const x = plano(n); if (x) lineas.push("", x); return; }
+    if (bloque && actual.trim() !== "•") cortar();
+    n.childNodes.forEach(andar);
+    if (bloque) cortar();
+  };
+  doc.body.childNodes.forEach(andar); cortar();
+  return lineas.join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 8000);
+}
+const MARCA_CAR = "\n\nCaracterísticas\n";
+/** Deja tu descripción arriba y pone (o renueva) las características debajo */
+export const conCaracteristicas = (descripcion: string, car: string) => (car ? `${String(descripcion || "").split(MARCA_CAR)[0].trim()}${MARCA_CAR}${car}`.trim() : descripcion);
+
+export function fichaDigicorp(d: any, codigo: string): Ficha {
   const limpiar = (t) => String(t || "").replace(/\s+/g, " ").trim();
-  if (!d || !limpiar(d.sku)) return { ok: false, codigo, nombre: "", descripcion: "", fotos: [] as string[] };
+  if (!d || !limpiar(d.sku)) return { ok: false, codigo, nombre: "", descripcion: "", caracteristicas: "", fotos: [], conImagenes: false };
   const nombre = limpiar(d.nombre);
   // "NOMBRE*DATO*DATO" → "DATO · DATO" (el nombre ya se muestra arriba)
   const partes = limpiar(d.descripcion).split("*").map((x) => x.trim()).filter(Boolean);
   if (partes.length > 1 && norm(partes[0]) === norm(nombre)) partes.shift();
   const fotos = (d.assets?.imagenes || []).slice().sort((a, b) => (a.posicion || 0) - (b.posicion || 0)).map((i) => String(i.url || "")).filter((u) => /^https:\/\//.test(u));
-  return { ok: true, codigo: limpiar(d.sku), nombre, descripcion: partes.join(" · "), fotos: [...new Set<string>(fotos)] };
+  // Algunas características vienen como imagen: se agregan al final de las fotos
+  const html = String(d.assets?.descripcionExtendida || "");
+  const enTexto = [...html.matchAll(/<img[^>]+src\s*=\s*["']https:\/\/assets\.digicorp\.com\.bo\/product_assets\/([^"'?#]+)/gi)].map((x) => "/digicorp-imagen/" + x[1]);
+  return { ok: true, codigo: limpiar(d.sku), nombre, descripcion: partes.join(" · "), caracteristicas: textoCaracteristicas(html), fotos: [...new Set<string>([...fotos, ...enTexto])], conImagenes: enTexto.length > 0 };
 }
 
 // ---------- Completar fotos ----------

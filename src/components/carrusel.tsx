@@ -33,7 +33,7 @@ export function Carrusel({ fotos, alt = "", fit = "cover", indice = null, onIndi
       <div ref={ref} onScroll={alMover} className="w-full h-full flex overflow-x-auto overflow-y-hidden snap-x snap-mandatory vx-noscroll" style={{ overscrollBehaviorX: "contain", WebkitOverflowScrolling: "touch" }}>
         {fotos.map((f, i) => (
           <button key={f.id || f.url} type="button" onClick={() => onTap && onTap(i)} className="w-full h-full shrink-0 snap-center snap-always" aria-label={n > 1 ? `${alt}, foto ${i + 1} de ${n}` : alt}>
-            {marca && i === 0 ? <FotoMarca url={f.url} fit={fit} alto={n > 1} /> : <img src={f.url} alt="" draggable={false} loading={i === 0 ? "eager" : "lazy"} decoding="async" className={`w-full h-full ${fit === "contain" ? "object-contain" : "object-cover"} pointer-events-none select-none`} />}
+            {marca ? <FotoMarca url={f.url} fit={fit} alto={n > 1} primera={i === 0} /> : <img src={f.url} alt="" draggable={false} loading={i === 0 ? "eager" : "lazy"} decoding="async" className={`w-full h-full ${fit === "contain" ? "object-contain" : "object-cover"} pointer-events-none select-none`} />}
           </button>
         ))}
       </div>
