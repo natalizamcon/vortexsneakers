@@ -524,6 +524,35 @@ export function crearAcciones({ db, me, recargar, toast }) {
       await recargar();
       return true;
     },
+    /** Quita los repetidos elegidos: pares = [{ queda, sobra }]. usarNuevo = el que queda toma el precio del repetido más reciente */
+    async quitarRepetidos(pares, usarNuevo, onEstado = (_t: string) => {}) {
+      if (usarNuevo) {
+        onEstado("Pasando los precios…");
+        const por = new Map<string, any>();
+        for (const x of pares) { const y = por.get(x.queda.id); if (!y || x.sobra.creado > y.sobra.creado) por.set(x.queda.id, x); }
+        const { error } = await supabase.rpc("tec_aplicar", {
+          p_config: {},
+          p_filas: [...por.values()].map(({ queda: q, sobra: s }) => ({ id: q.id, codigo: q.provCodigo, nombre: q.marca, descripcion: q.descripcion, subcategoria: q.subcategoria || s.subcategoria, costo: s.provPrecio, margen: s.margen, precio_fijo: s.precioFijo, dias: q.diasEntrega, en_tienda: q.enTienda, agotado: s.agotado, aviso: q.aviso })),
+        });
+        if (error) { onEstado(""); return fallo(error); }
+      }
+      const r = { quitados: 0, ocultos: 0, errores: [] };
+      const cola = [...pares], rutas = [];
+      await Promise.all([0, 1, 2].map(async () => {
+        while (cola.length) {
+          const { sobra } = cola.shift();
+          const { data, error } = await supabase.rpc("tec_eliminar", { p_id: sobra.id });
+          if (error) { r.errores.push(sobra.codigo); continue; }
+          if (data?.oculto) r.ocultos++; else r.quitados++;
+          rutas.push(...(data?.rutas || []));
+          onEstado(`Quitando repetidos: ${r.quitados + r.ocultos} de ${pares.length}`);
+        }
+      }));
+      for (let i = 0; i < rutas.length; i += 100) await supabase.storage.from(BUCKET).remove(rutas.slice(i, i + 100));
+      onEstado("");
+      await recargar();
+      return r;
+    },
     /** Subir fotos en grupo: items = [{ p, file }] ya ordenados por producto y número de foto */
     async subirFotosGrupo(items, onEstado = (_t: string) => {}) {
       const orden = {}, fallidas = [];

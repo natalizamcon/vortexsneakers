@@ -209,7 +209,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
           </div>
         )}
         <div className="max-w-6xl mx-auto h-16 px-3 sm:px-6 flex items-center gap-2">
-          <button onClick={irAlInicio} aria-label="Ir al inicio"><Logo tienda /></button>
+          <button onClick={irAlInicio} aria-label="Ir al inicio"><Logo /></button>
           <nav className="ml-auto flex items-center gap-1 sm:gap-2">
             {cuenta && (
               <button onClick={() => { setVista(vista === "pedidos" ? "catalogo" : "pedidos"); window.scrollTo(0, 0); }} aria-label="Mis pedidos" className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-sm font-medium ${vista === "pedidos" ? "bg-purple-50 text-purple-700" : "text-slate-600 hover:bg-slate-100"}`}><Package size={19} /><span className="hidden sm:inline">Mis pedidos</span></button>
@@ -351,7 +351,7 @@ export function Tienda({ cuenta, onCuentaCambio, vistaPrevia = false, onSalirVis
 
       <footer className="mt-auto border-t border-slate-200 bg-white">
         <div className={`max-w-6xl mx-auto px-4 sm:px-6 py-5 ${hayBarra ? "pb-28" : "pb-8"} sm:pb-6 flex flex-col sm:flex-row gap-2 justify-between text-xs text-slate-500`}>
-          <span className="flex items-center gap-1"><MapPin size={12} /> VORTEX SNEAKERS · Cochabamba, Bolivia{cfg.whatsapp ? ` · WhatsApp ${cfg.whatsapp}` : ""}</span>
+          <span className="flex items-center gap-1"><MapPin size={12} /> VORTEX Tienda virtual · Cochabamba, Bolivia{cfg.whatsapp ? ` · WhatsApp ${cfg.whatsapp}` : ""}</span>
           {!cuenta && !vistaPrevia && <button className="text-left sm:text-right underline" onClick={() => setAuth({ modo: "entrar", motivo: "Si eres parte del equipo, entra con tu correo de trabajo." })}>¿Eres parte del equipo? Ingresa aquí</button>}
         </div>
       </footer>

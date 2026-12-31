@@ -1,6 +1,7 @@
 // Lista del proveedor (Digicorp): leer Excel/CSV, elegir columnas, comparar con lo que ya tienes y calcular precios.
 // Aquí no se guarda nada: solo cálculos. Guardar se hace en data.ts (aplicarProveedor).
 import { norm } from "./utils";
+import { masParecido } from "./repetidos";
 
 /** Precio de venta = costo + margen, redondeado hacia arriba (igual que _tec_precio en la base de datos) */
 export const precioVenta = (costo: number, margen: number, redondeo: number) =>
@@ -162,25 +163,42 @@ export const ESTADO_TXT: Record<Estado, string> = { sube: "Subió", baja: "Bajó
 export type FilaPanel = {
   clave: string; id: string | null; codigo: string; interno: string; nombre: string; descripcion: string; subcategoria: string;
   antes: number | null; costo: number | null; estado: Estado; agotado: boolean; fotos: string[]; nFotos: number; margen: number | null; dias: number | null; enTienda: boolean; precioActual: number | null; precioFijo: number | null; aviso: boolean;
+  /** Ya lo tenías con otro código (se reconoció por el nombre): código que trae la lista */
+  codigoLista?: string;
+  /** Se parece a este, pero no es seguro: entra apagado hasta que lo decidas */
+  duda?: { codigo: string; marca: string } | null;
 };
 
-/** Compara la lista (o nada, si todavía no se subió) con los productos que ya tienes, por código del proveedor */
-export function comparar(lista: FilaProveedor[] | null, tec: any[], subcategorias: string[]): FilaPanel[] {
+/** Compara la lista (o nada, si todavía no se subió) con los productos que ya tienes: por código y, si el código es otro, por el nombre.
+ *  separados: códigos de la lista que la persona marcó como "Es otro producto" */
+export function comparar(lista: FilaProveedor[] | null, tec: any[], subcategorias: string[], separados: string[] = []): FilaPanel[] {
   const mios = new Map(tec.map((p) => [normCodigo(p.provCodigo), p]));
   const base = (p) => ({ clave: normCodigo(p.provCodigo), id: p.id, codigo: p.provCodigo, interno: p.codigo, nombre: p.marca, descripcion: p.descripcion, subcategoria: p.subcategoria, antes: p.provPrecio, nFotos: p.fotos, margen: p.margen, dias: p.diasEntrega, enTienda: p.enTienda, precioActual: p.precio, precioFijo: p.precioFijo, aviso: !!p.aviso });
   if (!lista) return tec.map((p) => ({ ...base(p), costo: p.provPrecio, estado: (p.agotado ? "agotado" : "igual") as Estado, agotado: p.agotado, fotos: [] }));
-  const vistos = new Set<string>();
+  // Primero los que coinciden por código; con los que quedan libres se busca por nombre
+  const vistos = new Set<string>(lista.filter((f) => mios.has(f.codigo)).map((f) => f.codigo));
+  const visibles = tec.filter((p) => p.enTienda), ocultos = tec.filter((p) => !p.enTienda);
+  const nuevos: any[] = [];
   const filas: FilaPanel[] = lista.map((f) => {
-    vistos.add(f.codigo);
-    const p = mios.get(f.codigo);
+    let p = mios.get(f.codigo), duda = null;
+    const porNombre = !p && !separados.includes(f.codigo);
+    if (porNombre) {
+      const libres = (l) => l.filter((x) => !vistos.has(normCodigo(x.provCodigo)));
+      const a = masParecido(f.nombre, libres(visibles)), b = a?.tipo === "igual" ? a : masParecido(f.nombre, libres(ocultos));
+      const m = b?.tipo === "igual" ? b : a;
+      if (m?.tipo === "igual") { p = m.p; vistos.add(normCodigo(p.provCodigo)); }
+      // Ya se usó en otra fila de esta lista, o solo se parece: no se agrega sin preguntar
+      else { const d = masParecido(f.nombre, [...nuevos, ...tec]); duda = d ? { codigo: d.p.codigo, marca: d.p.marca } : null; }
+    }
     const agotado = f.stock <= 0;
+    if (!p) nuevos.push({ codigo: f.codigo, marca: f.nombre });
     if (!p) return {
-      clave: f.codigo, id: null, codigo: f.codigo, interno: "", nombre: f.nombre || f.codigo, descripcion: f.descripcion, subcategoria: elegirSubcategoria(f, subcategorias),
-      antes: null, costo: f.costo, estado: agotado ? "agotado" : f.costo == null ? "sinprecio" : "nuevo", agotado, fotos: f.fotos, nFotos: 0, margen: null, dias: null, enTienda: true, precioActual: null, precioFijo: null, aviso: false,
+      duda, clave: f.codigo, id: null, codigo: f.codigo, interno: "", nombre: f.nombre || f.codigo, descripcion: f.descripcion, subcategoria: elegirSubcategoria(f, subcategorias),
+      antes: null, costo: f.costo, estado: agotado ? "agotado" : f.costo == null ? "sinprecio" : "nuevo", agotado, fotos: f.fotos, nFotos: 0, margen: null, dias: null, enTienda: !duda, precioActual: null, precioFijo: null, aviso: false,
     };
     const costo = f.costo ?? p.provPrecio;
     const estado: Estado = agotado ? "agotado" : f.costo == null ? "sinprecio" : costo > p.provPrecio ? "sube" : costo < p.provPrecio ? "baja" : p.agotado ? "vuelve" : "igual";
-    return { ...base(p), descripcion: p.descripcion || f.descripcion, costo, estado, agotado, fotos: f.fotos };
+    return { ...base(p), codigoLista: porNombre ? f.codigo : undefined, descripcion: p.descripcion || f.descripcion, costo, estado, agotado, fotos: f.fotos };
   });
   tec.filter((p) => !vistos.has(normCodigo(p.provCodigo))).forEach((p) => filas.push({ ...base(p), costo: p.provPrecio, estado: "falta", agotado: p.agotado, fotos: [] }));
   return filas;
@@ -311,21 +329,4 @@ export async function buscarDigicorp(q: string): Promise<{ codigo: string; nombr
     const d = await r.json(), t = (x) => String(x || "").replace(/\s+/g, " ").trim();
     return (d.items || []).map((x) => ({ codigo: t(x.Codigo_Producto), nombre: t(x.Nombre_Producto_Corto), marca: t(x.Descripcion_Marca_Corto), foto: /^https:/.test(x.Img_Principal_Prod || "") ? x.Img_Principal_Prod : "" })).filter((x) => x.codigo);
   } catch { return null; }
-}
-
-/** ¿El nombre se parece mucho al de un producto que ya existe? (misma cosa cargada con otro código) */
-const palabras = (t: string) => new Set(norm(t).split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !["con", "para", "tipo", "del", "los", "las", "negro", "negra", "blanco", "usb"].includes(w)));
-export function parecido(nombre: string, tec: any[]): any | null {
-  const a = palabras(nombre);
-  let mejor = null, max = 0;
-  for (const p of tec) {
-    const b = palabras(p.marca), chico = Math.min(a.size, b.size);
-    if (chico < 2) continue;
-    const comunes = [...a].filter((w) => b.has(w)).length, v = comunes / chico;
-    // Los números y modelos (m9078, c200…) tienen que coincidir si los dos los tienen
-    const mod = (s: Set<string>) => [...s].filter((w) => /[a-z]\d|\d[a-z]/.test(w)), ma = mod(a), mb = mod(b);
-    if (ma.length && mb.length && !ma.some((w) => b.has(w))) continue;
-    if (comunes >= 2 && v >= 0.75 && v > max) { max = v; mejor = p; }
-  }
-  return mejor;
 }

@@ -1,7 +1,7 @@
 {
-  "name": "VORTEX SNEAKERS",
+  "name": "VORTEX Tienda virtual",
   "short_name": "VORTEX",
-  "description": "Gestión de inventario, ventas y finanzas de VORTEX SNEAKERS",
+  "description": "VORTEX Tienda virtual: lo que buscas, al mejor precio",
   "lang": "es",
   "start_url": "/",
   "scope": "/",

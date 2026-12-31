@@ -1,10 +1,11 @@
 // Panel "Proveedor" (admin e inventario): subir la lista de Digicorp, comparar precios y stock,
 // poner márgenes y aplicar los cambios a la tienda. También "Subir fotos en grupo".
 import { useState, useMemo, useRef, useEffect } from "react";
-import { Upload, FileSpreadsheet, RotateCcw, Images, Search, AlertTriangle, CheckCircle2, X, Trash2, ChevronDown, Star, Download, Link2, Tags } from "lucide-react";
+import { Upload, FileSpreadsheet, RotateCcw, Images, Search, AlertTriangle, CheckCircle2, X, Trash2, ChevronDown, Star, Download, Link2, Tags, Copy } from "lucide-react";
 import { Btn, Field, Input, Select, Modal, Note, ProductPhoto, Spinner, useBusy, inputCls } from "../components/ui";
 import { bs0, bs, ftime, norm, exportarCSV } from "../lib/utils";
-import { precioVenta, leerArchivo, detectarColumnas, leerProductos, comparar, asignarFoto, codigosDeLinks, leerLink, elegirSubcategoria, normCodigo, aNumero, ESTADO_TXT, FOTOS_MINIMO, buscarDigicorp, parecido } from "../lib/proveedor";
+import { precioVenta, leerArchivo, detectarColumnas, leerProductos, comparar, asignarFoto, codigosDeLinks, leerLink, elegirSubcategoria, normCodigo, aNumero, ESTADO_TXT, FOTOS_MINIMO, buscarDigicorp } from "../lib/proveedor";
+import { buscarRepetidos, masParecido } from "../lib/repetidos";
 import { ElegirCategoria, CategoriasModal } from "../components/categorias";
 import type { Estado } from "../lib/proveedor";
 
@@ -62,6 +63,8 @@ export function Proveedor({ db, can, actions, toast, setModal }) {
   const [resumen, setResumen] = useState(null);
   const [fotosGrupo, setFotosGrupo] = useState(false);
   const [porLink, setPorLink] = useState(false);
+  const [verRepetidos, setVerRepetidos] = useState(false);
+  const [separados, setSeparados] = useState([]); // códigos de la lista que son "otro producto" aunque el nombre sea igual
   const [verCategorias, setVerCategorias] = useState(false);
   const [buscarPara, setBuscarPara] = useState(null); // producto que se busca en Digicorp
   const [reemplazar, setReemplazar] = useState(true); // al subir una lista: cambiar las fotos de los que tienen menos de 4
@@ -70,7 +73,7 @@ export function Proveedor({ db, can, actions, toast, setModal }) {
   const subs = cfg.tecSubcategorias;
 
   const leido = useMemo(() => (archivo && archivo.columnas.codigo >= 0 && archivo.columnas.precio >= 0 ? leerProductos(archivo.filas, archivo.titulos, archivo.columnas) : null), [archivo]);
-  const filas = useMemo(() => comparar(leido ? leido.lista : null, db.tec, subs).map((f) => {
+  const filas = useMemo(() => comparar(leido ? leido.lista : null, db.tec, subs, separados).map((f) => {
     const e: any = edits[f.clave] || {};
     const margen = e.margen !== undefined ? enRango(e.margen, 0, 500) : f.margen;
     const enTienda = e.enTienda ?? f.enTienda, aviso = e.aviso ?? f.aviso;
@@ -82,13 +85,16 @@ export function Proveedor({ db, can, actions, toast, setModal }) {
     const guardable = costo != null && (!!f.id || !f.agotado);
     const omitir = !f.id && !enTienda; // nuevo y apagado: no se guarda
     return { ...f, omitir, costo, costoLista: f.costo, costoPropio: e.costo ?? null, auto, precioFijo, margen, margenTxt: e.margen !== undefined ? e.margen : f.margen == null ? "" : String(f.margen), enTienda, aviso, subcategoria: e.subcategoria ?? f.subcategoria, precio, gana: precio == null ? null : precio - costo, guardable, visible: guardable && enTienda && !f.agotado };
-  }), [leido, db.tec, subs, edits, margenGen, gen.redondeo]);
+  }), [leido, db.tec, subs, edits, margenGen, gen.redondeo, separados]);
+  const repetidos = useMemo(() => buscarRepetidos(db.tec), [db.tec]);
+  const seguros = repetidos.filter((x) => x.seguro).length;
+  const yaTenias = filas.filter((f) => f.codigoLista).length, dudosos = filas.filter((f) => f.duda && !f.enTienda).length;
 
   const cuenta = (k) => filas.filter((f) => f.estado === k).length;
   const visibles = filas.filter((f) => f.visible);
   const ganancia = visibles.reduce((a, f) => a + f.gana, 0);
   const faltanFotos = (f) => !!f.id && f.nFotos < FOTOS_MINIMO;
-  const lista = filas.filter((f) => (filtro === "todos" || (filtro === "fotos" ? faltanFotos(f) : f.estado === filtro)) && norm(`${f.nombre} ${f.codigo} ${f.interno} ${f.subcategoria}`).includes(norm(q)));
+  const lista = filas.filter((f) => (filtro === "todos" || (filtro === "fotos" ? faltanFotos(f) : filtro === "duda" ? !!f.duda : f.estado === filtro)) && norm(`${f.nombre} ${f.codigo} ${f.interno} ${f.subcategoria}`).includes(norm(q)));
   const hayCambios = !!leido || Object.keys(edits).length > 0 || JSON.stringify(gen) !== JSON.stringify(inicial);
   const editar = (clave, cambio) => { setResumen(null); setEdits((e) => ({ ...e, [clave]: { ...e[clave], ...cambio } })); };
 
@@ -101,10 +107,10 @@ export function Proveedor({ db, can, actions, toast, setModal }) {
     try {
       const datos = await leerArchivo(fs[0]);
       setArchivo({ nombre: fs[0].name, filas: datos, ...detectarColumnas(datos) });
-      setFiltro("todos"); setResumen(null); setTope(60);
+      setFiltro("todos"); setResumen(null); setTope(60); setSeparados([]);
     } catch (e) { toast(e?.message && !/zip|xml|undefined/i.test(e.message) ? e.message : "No se pudo leer el archivo. Guárdalo otra vez como .xlsx o CSV.", "err"); }
   });
-  const descartar = () => { setArchivo(null); setEdits({}); setGen(inicial); setFiltro("todos"); setResumen(null); };
+  const descartar = () => { setArchivo(null); setSeparados([]); setEdits({}); setGen(inicial); setFiltro("todos"); setResumen(null); };
   const aplicar = () => run(async () => {
     const cambiarFotos = new Set(reemplazar ? porReemplazar.map((f) => f.clave) : []);
     const enviar = filas.filter((f) => f.guardable && !f.omitir).map((f) => ({ ...f, reemplazarFotos: cambiarFotos.has(f.clave) }));
@@ -135,7 +141,7 @@ export function Proveedor({ db, can, actions, toast, setModal }) {
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-        {[[cuenta("sube"), "Subieron de precio", "text-orange-700"], [cuenta("nuevo"), "Productos nuevos", "text-cyan-700"], [filas.filter((f) => f.id && f.agotado).length, "Agotados (se ocultan)", "text-purple-700"]].map(([n, t, c]) => (
+        {[[cuenta("sube"), "Subieron de precio", "text-orange-700"], [filas.filter((f) => f.estado === "nuevo" && !f.omitir).length, "Productos nuevos", "text-cyan-700"], [filas.filter((f) => f.id && f.agotado).length, "Agotados (se ocultan)", "text-purple-700"]].map(([n, t, c]) => (
           <div key={t} className="bg-white rounded-2xl border border-slate-200 px-4 py-3.5"><div className={`vx-d vx-num text-2xl sm:text-3xl font-extrabold leading-tight ${c}`}>{n}</div><div className="text-xs sm:text-sm text-slate-500">{t}</div></div>
         ))}
         <div className="bg-slate-900 rounded-2xl px-4 py-3.5"><div className="vx-d vx-num text-2xl sm:text-3xl font-extrabold leading-tight text-cyan-500">{bs0(ganancia)}</div><div className="text-xs sm:text-sm text-slate-300">Ganarías vendiendo 1 de cada producto visible</div></div>
@@ -162,6 +168,19 @@ export function Proveedor({ db, can, actions, toast, setModal }) {
 
         {archivo && <ElegirColumnas archivo={archivo} setArchivo={setArchivo} leido={leido} />}
 
+        {leido && (yaTenias > 0 || dudosos > 0) && (
+          <div className="rounded-xl bg-cyan-50 border border-cyan-100 p-3 text-sm text-slate-800 space-y-1">
+            {yaTenias > 0 && <p><b>{yaTenias === 1 ? "1 producto ya lo tenías" : `${yaTenias} productos ya los tenías`} con otro código.</b> No se repiten: solo se actualizan su precio y su stock.</p>}
+            {dudosos > 0 && <p><b>{dudosos === 1 ? "1 se parece" : `${dudosos} se parecen`} a otro producto y no se {dudosos === 1 ? "agregará" : "agregarán"}.</b> Si de verdad es distinto, enciéndelo en “En tienda”. <button type="button" className="font-semibold text-purple-700 underline" onClick={() => { setFiltro("duda"); setTope(60); }}>Ver cuáles</button></p>}
+          </div>
+        )}
+        {seguros > 0 && !archivo && (
+          <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-sm text-rose-900 flex flex-wrap items-center justify-between gap-2">
+            <span className="flex-1 min-w-52"><b>{seguros === 1 ? "1 producto está repetido" : `${seguros} productos están repetidos`}.</b> Revísalos y quítalos todos de una vez.</span>
+            <Btn className="h-11" disabled={busy} onClick={() => setVerRepetidos(true)}><Copy size={16} /> Quitar repetidos</Btn>
+          </div>
+        )}
+        {!seguros && repetidos.length > 0 && !archivo && <p className="text-xs text-slate-500">{repetidos.length === 1 ? "1 producto se parece a otro." : `${repetidos.length} productos se parecen a otros.`} <button type="button" disabled={busy} className="font-semibold text-purple-700 underline py-1" onClick={() => setVerRepetidos(true)}>Revisar</button></p>}
         {porReemplazar.length > 0 && (
           <label className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900 flex items-start gap-3 cursor-pointer">
             <input type="checkbox" className="w-5 h-5 mt-0.5 shrink-0 accent-purple-700" checked={reemplazar} disabled={busy} onChange={(e) => setReemplazar(e.target.checked)} />
@@ -197,7 +216,7 @@ export function Proveedor({ db, can, actions, toast, setModal }) {
 
             <div>
               <div className={`hidden sm:grid ${COLS} gap-3 px-2 pb-2 text-xs font-semibold text-slate-500 border-b border-slate-200`}><span>Producto</span><span>Proveedor</span><span>Margen</span><span>Tu precio</span><span>Ganas Bs</span><span>En tienda</span></div>
-              {lista.slice(0, tope).map((f) => <Fila key={f.clave} f={f} db={db} can={can} p={f.id ? db.tec.find((x) => x.id === f.id) : null} repetido={!f.id && f.guardable ? parecido(f.nombre, db.tec) : null} actions={actions} buscar={setBuscarPara} ocupado={busy} margenGen={margenGen} editar={editar} abrirFicha={() => setModal({ type: "tec", id: f.id })} />)}
+              {lista.slice(0, tope).map((f) => <Fila key={f.clave} f={f} db={db} can={can} p={f.id ? db.tec.find((x) => x.id === f.id) : null} esOtro={() => setSeparados((v) => [...v, f.codigoLista])} actions={actions} buscar={setBuscarPara} ocupado={busy} margenGen={margenGen} editar={editar} abrirFicha={() => setModal({ type: "tec", id: f.id })} />)}
               {!lista.length && <p className="py-8 text-center text-sm text-slate-500">No hay productos con ese filtro.</p>}
               {lista.length > tope && <Btn variant="outline" className="w-full mt-3" onClick={() => setTope(tope + 100)}><ChevronDown size={15} /> Ver más ({lista.length - tope})</Btn>}
             </div>
@@ -212,11 +231,60 @@ export function Proveedor({ db, can, actions, toast, setModal }) {
           </div>
         )}
       </section>
+      {verRepetidos && <RepetidosModal pares={repetidos} actions={actions} toast={toast} onClose={() => setVerRepetidos(false)} />}
       {verCategorias && <CategoriasModal db={db} actions={actions} onClose={() => setVerCategorias(false)} />}
       {buscarPara && <BuscarModal p={buscarPara} actions={actions} toast={toast} onClose={() => setBuscarPara(null)} />}
       {porLink && <LinksModal db={db} can={can} actions={actions} toast={toast} onClose={() => setPorLink(false)} onListo={(r) => { setPorLink(false); setResumen(r); }} />}
       {fotosGrupo && <FotosGrupoModal db={db} actions={actions} onClose={() => setFotosGrupo(false)} />}
     </div>
+  );
+}
+
+/** Repetidos que ya están en la tienda: se elige cuáles quitar y con qué precio se queda el producto */
+function RepetidosModal({ pares, actions, toast, onClose }) {
+  const [lista] = useState(pares);
+  const [marcados, setMarcados] = useState(() => new Set(pares.filter((x) => x.seguro).map((x) => x.sobra.id)));
+  const [precio, setPrecio] = useState(""); // "queda" | "nuevo"
+  const [estado, setEstado] = useState("");
+  const [busy, run] = useBusy();
+  const elegidos = lista.filter((x) => marcados.has(x.sobra.id));
+  const distinto = elegidos.some((x) => x.sobra.precio !== x.queda.precio);
+  const marcar = (id) => setMarcados((v) => { const n = new Set(v); if (!n.delete(id)) n.add(id); return n; });
+  const quitar = () => run(async () => {
+    if (!confirm(`¿Quitar ${elegidos.length} producto(s) repetido(s)? No se puede deshacer.`)) return;
+    const r = await actions.quitarRepetidos(elegidos, distinto && precio === "nuevo", setEstado);
+    if (!r) return;
+    toast(`Listo: ${r.quitados} repetido(s) quitado(s).${r.ocultos ? ` ${r.ocultos} ya tenía(n) pedidos: quedó oculto.` : ""}${r.errores.length ? ` No se pudo con ${r.errores.join(", ")}: intenta otra vez.` : ""}`, r.errores.length ? "err" : undefined);
+    onClose();
+  });
+  const Foto = ({ p }) => <span className="w-12 h-12 rounded-md overflow-hidden border border-slate-200 bg-white shrink-0"><ProductPhoto p={p} /></span>;
+  const filaDe = (x) => (
+    <label key={x.sobra.id} className={`flex items-start gap-3 rounded-xl border p-3 cursor-pointer ${marcados.has(x.sobra.id) ? "border-rose-300 bg-rose-50" : "border-slate-200"}`}>
+      <input type="checkbox" className="w-5 h-5 mt-3 shrink-0 accent-purple-700" checked={marcados.has(x.sobra.id)} disabled={busy} onChange={() => marcar(x.sobra.id)} aria-label={`Quitar ${x.sobra.codigo}`} />
+      <span className="flex-1 min-w-0 grid sm:grid-cols-2 gap-2">
+        {[["Se quita", x.sobra], ["Se queda", x.queda]].map(([t, p]: any) => (
+          <span key={t} className="flex gap-2 min-w-0"><Foto p={p} /><span className="min-w-0 text-xs text-slate-600"><b className={t === "Se quita" ? "text-rose-700" : "text-green-700"}>{t}: {p.codigo}</b> · {bs0(p.precio)} · {p.fotos} foto{p.fotos === 1 ? "" : "s"}<span className="block text-sm text-slate-900 break-words">{p.marca}</span></span></span>
+        ))}
+      </span>
+    </label>
+  );
+  const seguros = lista.filter((x) => x.seguro), dudas = lista.filter((x) => !x.seguro);
+  return (
+    <Modal wide title="Quitar repetidos" onClose={() => { if (!busy) onClose(); }} footer={<>
+      <Btn variant="ghost" disabled={busy} onClick={onClose}>Cerrar</Btn>
+      <Btn disabled={busy || !elegidos.length || (distinto && !precio)} onClick={quitar}>{busy ? <Spinner /> : <Trash2 size={15} />} {busy ? estado || "Quitando…" : `Quitar ${elegidos.length}`}</Btn></>}>
+      {distinto && (
+        <fieldset className="rounded-xl border border-purple-300 bg-purple-50 p-3 text-sm" disabled={busy}>
+          <legend className="font-bold text-slate-900 px-1">¿Con qué precio se quedan?</legend>
+          {[["queda", "El que ya tenían", "el precio de “Se queda”"], ["nuevo", "El de la última lista", "el precio de “Se quita”"]].map(([k, t, d]) => (
+            <label key={k} className="flex items-center gap-2 py-1.5 cursor-pointer"><input type="radio" name="precio-repetidos" className="w-5 h-5 accent-purple-700" checked={precio === k} onChange={() => setPrecio(k)} /><span><b>{t}</b> <span className="text-slate-600">({d})</span></span></label>
+          ))}
+        </fieldset>
+      )}
+      <p className="text-xs text-slate-500">Se queda el que tiene más fotos, con su código y sus características. Los que ya tuvieron pedidos no se borran: se ocultan.</p>
+      {seguros.length > 0 && <div className="space-y-2"><h3 className="text-sm font-bold text-slate-900">Repetidos ({seguros.length})</h3>{seguros.map(filaDe)}</div>}
+      {dudas.length > 0 && <div className="space-y-2"><h3 className="text-sm font-bold text-slate-900">No es seguro: marca solo los que sean el mismo ({dudas.length})</h3>{dudas.map(filaDe)}</div>}
+    </Modal>
   );
 }
 
@@ -274,7 +342,7 @@ function BuscarModal({ p, actions, toast, onClose }) {
   );
 }
 
-function Fila({ f, db, can, p, repetido, actions, buscar, ocupado, margenGen, editar, abrirFicha }) {
+function Fila({ f, db, can, p, esOtro, actions, buscar, ocupado, margenGen, editar, abrirFicha }) {
   const bloqueado = !f.guardable || f.agotado;
   const L = ({ children }) => <span className="sm:hidden block text-[11px] font-semibold text-slate-500">{children}</span>;
   return (
@@ -287,7 +355,8 @@ function Fila({ f, db, can, p, repetido, actions, buscar, ocupado, margenGen, ed
           {f.guardable && <ElegirCategoria chica valor={f.subcategoria} onCambio={(v) => editar(f.clave, { subcategoria: v })} db={db} actions={actions} can={can} label={`Categoría de ${f.nombre}`} />}
           {f.guardable && <button type="button" aria-pressed={f.aviso} aria-label={`Aviso bajo pedido de ${f.nombre}`} onClick={() => editar(f.clave, { aviso: !f.aviso })} title="Elige si el cliente ve el aviso “Bajo pedido”" className={`text-[11px] font-semibold rounded-md border px-2 py-1 ${f.aviso ? "bg-purple-700 border-purple-700 text-white" : "bg-white border-slate-300 text-slate-600 hover:border-purple-400"}`}>Bajo pedido: {f.aviso ? "se ve" : "oculto"}</button>}
         </div>
-        {repetido && <div className="mt-1 text-xs font-semibold text-rose-700 flex items-start gap-1"><AlertTriangle size={13} className="shrink-0 mt-0.5" /> Se parece a {repetido.codigo} ({repetido.marca}), que tiene otro código. Si es el mismo, apaga este o corrige el código en tu lista.</div>}
+        {f.codigoLista && <div className="mt-1 text-xs font-semibold text-cyan-700">Ya lo tenías: no se repite (en tu lista es {f.codigoLista}). <button type="button" className="underline text-slate-600" onClick={esOtro} aria-label={`${f.nombre} es otro producto`}>Es otro producto</button></div>}
+        {f.duda && <div className="mt-1 text-xs font-semibold text-rose-700 flex items-start gap-1"><AlertTriangle size={13} className="shrink-0 mt-0.5" /> Se parece a {f.duda.codigo} ({f.duda.marca}). {f.enTienda ? "Se agregará como producto nuevo." : "No se agrega. Si es distinto, enciéndelo en “En tienda”."}</div>}
         {p && <FotosFila p={p} actions={actions} buscar={buscar} abrirFicha={abrirFicha} ocupado={ocupado} />}
       </div>
       <div className="vx-num"><L>Proveedor</L><Monto auto={f.costoLista} propio={f.costoPropio} disabled={f.agotado && !f.id} label={`Precio del proveedor de ${f.nombre}`} className="w-[88px]" onCambio={(v) => editar(f.clave, { costo: v })} />{f.antes != null && f.costo != null && f.antes !== f.costo && <span className="block text-[11px] text-slate-500 line-through mt-0.5">{bs(f.antes)}</span>}</div>
@@ -446,6 +515,7 @@ function LinksModal({ db, can, actions, toast, onClose, onListo }) {
               </div>
               <button disabled={busy} onClick={() => setFilas((v) => v.filter((x) => x.clave !== f.clave))} className="w-9 h-9 grid place-items-center text-slate-400 hover:text-rose-600 shrink-0" aria-label={`Quitar ${f.codigo}`}><X size={16} /></button>
             </div>
+            {(() => { const r = f.id ? null : masParecido(f.nombre, db.tec); return r && <p className="text-xs font-semibold text-rose-700 flex items-start gap-1"><AlertTriangle size={13} className="shrink-0 mt-0.5" /> {r.tipo === "igual" ? "Ya lo tienes" : "Se parece a uno que tienes"}: {r.p.codigo} ({r.p.marca}). Si es el mismo, quítalo de aquí con la X.</p>; })()}
             {f.descripcion && <p className="text-xs text-slate-500 line-clamp-2">{f.descripcion}</p>}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-end">
               <Field label="Precio Digicorp (Bs)"><Input inputMode="decimal" value={f.costoTxt} aria-label={`Precio del proveedor de ${f.codigo}`} placeholder="Ej.: 232" onChange={(e) => cambiar(f.clave, { costoTxt: e.target.value })} /></Field>

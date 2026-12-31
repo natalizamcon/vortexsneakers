@@ -25,7 +25,7 @@ export function Isotipo({ className = "", mono }: any) {
     </svg>
   );
 }
-export function Logo({ dark = false, size = "md", tienda = false }) {
+export function Logo({ dark = false, size = "md" }) {
   const big = size === "lg";
   return (
     <div className="flex items-center gap-2.5">
@@ -34,7 +34,7 @@ export function Logo({ dark = false, size = "md", tienda = false }) {
         <div className={`relative inline-block font-extrabold ${dark ? "text-white" : "text-slate-900"} ${big ? "text-3xl" : "text-xl"}`}>
           VORTEX<span className="absolute -right-2 top-0 w-2.5 h-2 -skew-x-12" style={{ background: C.teal }} />
         </div>
-        <div className={`font-semibold mt-1 ${tienda ? "text-[10px] whitespace-nowrap" : big ? "text-sm" : "text-xs"} ${dark ? "text-cyan-300" : "text-slate-500"}`} style={{ letterSpacing: tienda ? "0.12em" : "0.42em" }}>{tienda ? "TIENDA VIRTUAL" : "SNEAKERS"}</div>
+        <div className={`font-semibold mt-1 whitespace-nowrap ${big ? "text-[15px]" : "text-[10px]"} ${dark ? "text-cyan-300" : "text-slate-500"}`} style={{ letterSpacing: "0.12em" }}>TIENDA VIRTUAL</div>
       </div>
     </div>
   );
